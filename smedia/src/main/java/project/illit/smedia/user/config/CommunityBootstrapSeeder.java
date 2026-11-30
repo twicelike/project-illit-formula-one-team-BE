@@ -6,9 +6,16 @@ import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.annotation.Order;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
+import project.illit.smedia.event.entity.Event;
+import project.illit.smedia.event.entity.EventApplication;
+import project.illit.smedia.event.entity.EventApplicationStatus;
+import project.illit.smedia.event.entity.EventType;
+import project.illit.smedia.event.repository.EventApplicationRepository;
+import project.illit.smedia.event.repository.EventRepository;
 import project.illit.smedia.fandom.entity.Company;
 import project.illit.smedia.fandom.entity.FandomMember;
 import project.illit.smedia.fandom.entity.FandomMemberRole;
@@ -64,6 +71,9 @@ public class CommunityBootstrapSeeder implements ApplicationRunner {
     private final MediaRepository mediaRepository;
     private final CommentRepository commentRepository;
     private final FanLetterRepository fanLetterRepository;
+    private final EventRepository eventRepository;
+    private final EventApplicationRepository eventApplicationRepository;
+    private final JdbcTemplate jdbcTemplate;
     private final PasswordEncoder passwordEncoder;
 
     private record SeedFandomDef(
@@ -152,7 +162,7 @@ public class CommunityBootstrapSeeder implements ApplicationRunner {
 
             String defaultEncodedPass = passwordEncoder.encode("123456");
 
-            ensureAdminUser("admin@weverse.local", "Weverse Admin", defaultEncodedPass, adminRole);
+            User adminUser = ensureAdminUser("admin@weverse.local", "Weverse Admin", defaultEncodedPass, adminRole);
             User demoFan = ensureFanUser("fan@weverse.local", "GLLIT_Global", defaultEncodedPass, fanRole);
 
             seedLetterTemplates();
@@ -195,6 +205,8 @@ public class CommunityBootstrapSeeder implements ApplicationRunner {
                 yunahUser = userRepository.findByEmailIgnoreCase("illit.yunah@artist.weverse.local").orElse(null);
             }
 
+            seedInitialEvents(adminUser, demoFan, illitFandom);
+
             if (illitFandom != null && demoFan != null) {
                 ensureFandomMembership(illitFandom, demoFan, FandomMemberRole.MEMBER.name());
             }
@@ -230,8 +242,8 @@ public class CommunityBootstrapSeeder implements ApplicationRunner {
                         .build()));
     }
 
-    private void ensureAdminUser(String email, String name, String encodedPassword, Role adminRole) {
-        userRepository.findByEmailIgnoreCase(email).orElseGet(() -> userRepository.save(User.builder()
+    private User ensureAdminUser(String email, String name, String encodedPassword, Role adminRole) {
+        return userRepository.findByEmailIgnoreCase(email).orElseGet(() -> userRepository.save(User.builder()
                 .email(email)
                 .name(name)
                 .password(encodedPassword)
@@ -239,6 +251,90 @@ public class CommunityBootstrapSeeder implements ApplicationRunner {
                 .avatar("/sites/weverse/logo192.png")
                 .isActive(true)
                 .build()));
+    }
+
+    private void seedInitialEvents(User adminUser, User demoFan, OfficialFandom illitFandom) {
+        try {
+            jdbcTemplate.execute(
+                    "ALTER TABLE public.event ADD COLUMN IF NOT EXISTS fandom_id INTEGER REFERENCES public.official_fandom(id) ON DELETE SET NULL"
+            );
+        } catch (Exception ignored) {
+            // Column already exists
+        }
+
+        if (eventRepository.count() > 0) {
+            if (illitFandom != null) {
+                for (Event ev : eventRepository.findAll()) {
+                    if (ev.getFandom() == null && ev.getTitle() != null && ev.getTitle().toUpperCase().contains("ILLIT")) {
+                        ev.setFandom(illitFandom);
+                        eventRepository.save(ev);
+                    }
+                }
+            }
+            return;
+        }
+        LocalDateTime now = LocalDateTime.now();
+
+        Event fansign = eventRepository.save(Event.builder()
+                .admin(adminUser)
+                .fandom(illitFandom)
+                .type(EventType.FANSIGN.name())
+                .title("[FANSIGN] ILLIT Global Fan Sign & Video Call Application")
+                .description("Apply for the official ILLIT fan sign event. Selected members will receive a verified electronic pass and session schedule.")
+                .applyStartTime(now.minusDays(5))
+                .applyEndTime(now.plusDays(14))
+                .eventStartTime(now.plusDays(20))
+                .eventEndTime(now.plusDays(20).plusHours(3))
+                .capacity(100)
+                .build());
+
+        eventRepository.save(Event.builder()
+                .admin(adminUser)
+                .fandom(illitFandom)
+                .type(EventType.CONCERT.name())
+                .title("[CONCERT] 2026 Weverse Global Stage — Member Presale Registration")
+                .description("Register your community membership to participate in the early ticket reservation round for the upcoming live stage.")
+                .applyStartTime(now.minusDays(3))
+                .applyEndTime(now.plusDays(21))
+                .eventStartTime(now.plusDays(35))
+                .eventEndTime(now.plusDays(36))
+                .capacity(250)
+                .build());
+
+        eventRepository.save(Event.builder()
+                .admin(adminUser)
+                .fandom(illitFandom)
+                .type(EventType.GIVEAWAY.name())
+                .title("[GIVEAWAY] Official Polaroid & Signed Photocard Lucky Draw")
+                .description("Exclusive community giveaway for active members. Claim your entry ticket before capacity fills up.")
+                .applyStartTime(now.minusDays(2))
+                .applyEndTime(now.plusDays(10))
+                .eventStartTime(now.plusDays(12))
+                .eventEndTime(now.plusDays(12).plusHours(2))
+                .capacity(50)
+                .build());
+
+        eventRepository.save(Event.builder()
+                .admin(adminUser)
+                .fandom(null)
+                .type(EventType.NOTICE.name())
+                .title("[NOTICE] Official Community Guidelines & Membership Benefits Guide")
+                .description("Welcome to the official community hub. Please review our community participation guidelines and event ticket rules.")
+                .applyStartTime(now.minusDays(10))
+                .applyEndTime(now.plusDays(60))
+                .eventStartTime(now.minusDays(10))
+                .eventEndTime(now.plusDays(90))
+                .capacity(500)
+                .build());
+
+        if (demoFan != null && fansign != null) {
+            eventApplicationRepository.save(EventApplication.builder()
+                    .event(fansign)
+                    .user(demoFan)
+                    .ticketCode("WEV-2026-ILLIT1")
+                    .status(EventApplicationStatus.APPROVED.name())
+                    .build());
+        }
     }
 
     private User ensureFanUser(String email, String name, String encodedPassword, Role fanRole) {

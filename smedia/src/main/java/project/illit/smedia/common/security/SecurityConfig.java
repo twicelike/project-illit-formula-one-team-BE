@@ -62,7 +62,8 @@ public class SecurityConfig {
                                 "/api/v1/fandoms/me",
                                 "/api/v1/fandoms/*/members",
                                 "/api/v1/fan-letters/me",
-                                "/api/v1/artists/me/fan-letters"
+                                "/api/v1/artists/me/fan-letters",
+                                "/api/v1/events/applications/me"
                         ).authenticated()
                         .requestMatchers(HttpMethod.GET,
                                 "/api/v1/users/*",
@@ -86,6 +87,8 @@ public class SecurityConfig {
                                 "/api/v1/comments/*/replies",
                                 "/api/v1/letter-templates",
                                 "/api/v1/fan-letters/*",
+                                "/api/v1/events",
+                                "/api/v1/events/*",
                                 "/api/v1/search",
                                 "/api/v1/search/**"
                         ).permitAll()
