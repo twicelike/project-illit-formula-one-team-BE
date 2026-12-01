@@ -32,6 +32,12 @@ import project.illit.smedia.fanletter.repository.FanLetterRepository;
 import project.illit.smedia.fanletter.repository.LetterTemplateRepository;
 import project.illit.smedia.interaction.entity.Comment;
 import project.illit.smedia.interaction.repository.CommentRepository;
+import project.illit.smedia.livestream.entity.Livestream;
+import project.illit.smedia.livestream.entity.LivestreamMessage;
+import project.illit.smedia.livestream.entity.LivestreamProvider;
+import project.illit.smedia.livestream.entity.LivestreamStatus;
+import project.illit.smedia.livestream.repository.LivestreamMessageRepository;
+import project.illit.smedia.livestream.repository.LivestreamRepository;
 import project.illit.smedia.post.entity.Media;
 import project.illit.smedia.post.entity.MediaStatus;
 import project.illit.smedia.post.entity.MediaTargetType;
@@ -73,6 +79,8 @@ public class CommunityBootstrapSeeder implements ApplicationRunner {
     private final FanLetterRepository fanLetterRepository;
     private final EventRepository eventRepository;
     private final EventApplicationRepository eventApplicationRepository;
+    private final LivestreamRepository livestreamRepository;
+    private final LivestreamMessageRepository livestreamMessageRepository;
     private final JdbcTemplate jdbcTemplate;
     private final PasswordEncoder passwordEncoder;
 
@@ -213,6 +221,10 @@ public class CommunityBootstrapSeeder implements ApplicationRunner {
 
             if (illitFandom != null && yunahUser != null && postRepository.count() == 0) {
                 seedSampleIllitPostsAndLetters(illitFandom, yunahUser, demoFan);
+            }
+
+            if (illitFandom != null && yunahUser != null) {
+                seedInitialLivestreams(illitFandom, yunahUser, demoFan);
             }
         } catch (Exception ex) {
             log.warn("CommunityBootstrapSeeder skipped or partially completed: {}", ex.getMessage());
@@ -482,6 +494,93 @@ public class CommunityBootstrapSeeder implements ApplicationRunner {
                         .build());
             }
         }
+    }
+
+    private void seedInitialLivestreams(OfficialFandom illit, User yunahUser, User fan) {
+        if (livestreamRepository.count() > 0) {
+            return;
+        }
+        ArtistProfile yunahProfile = artistProfileRepository.findById(yunahUser.getId()).orElse(null);
+        if (yunahProfile == null) {
+            return;
+        }
+
+        User minjuUser = userRepository.findByEmailIgnoreCase("illit.minju@artist.weverse.local").orElse(yunahUser);
+        ArtistProfile minjuProfile = artistProfileRepository.findById(minjuUser.getId()).orElse(yunahProfile);
+
+        LocalDateTime now = LocalDateTime.now();
+
+        // 1. LIVE ON AIR broadcast
+        livestreamRepository.save(Livestream.builder()
+                .artist(yunahProfile)
+                .fandom(illit)
+                .title("YUNAH's Late Night Practice Room Live")
+                .description("GLLIT! Let's chat after dance practice, listen to our B-side tracks together, and read your fan letters live! Drop your questions in the live chat below.")
+                .coverImageUrl("/sites/weverse/hero/slide-15.webp")
+                .provider(LivestreamProvider.MP4.name())
+                .providerChannelId("illit-yunah-practice-live")
+                .playbackUrl("https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4")
+                .status(LivestreamStatus.LIVE.name())
+                .scheduledAt(now.minusMinutes(45))
+                .startedAt(now.minusMinutes(42))
+                .durationSeconds(0)
+                .peakViewers(14820)
+                .totalHearts(284590)
+                .build());
+
+        // 2. SCHEDULED upcoming broadcast
+        livestreamRepository.save(Livestream.builder()
+                .artist(yunahProfile)
+                .fandom(illit)
+                .title("ILLIT Comeback Countdown & Album Unboxing Together")
+                .description("Countdown to our new mini album release! We will unbox all 3 photobook versions live and share behind-the-scenes stories.")
+                .coverImageUrl("/sites/weverse/hero/slide-07.webp")
+                .provider(LivestreamProvider.WEBCAM.name())
+                .providerChannelId("illit-comeback-unboxing")
+                .status(LivestreamStatus.SCHEDULED.name())
+                .scheduledAt(now.plusHours(5))
+                .durationSeconds(0)
+                .peakViewers(3420)
+                .totalHearts(18200)
+                .build());
+
+        // 3. ENDED LIVE REPLAY #1
+        livestreamRepository.save(Livestream.builder()
+                .artist(yunahProfile)
+                .fandom(illit)
+                .title("After Music Bank 1st Win Stage! Thank You So Much GLLIT")
+                .description("Celebrating our trophy backstage with cake and reading GLLIT's congratulation messages!")
+                .coverImageUrl("/sites/weverse/hero/slide-04.webp")
+                .provider(LivestreamProvider.MP4.name())
+                .providerChannelId("illit-musicbank-win-replay")
+                .playbackUrl("https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4")
+                .status(LivestreamStatus.ENDED.name())
+                .scheduledAt(now.minusDays(2).minusHours(1))
+                .startedAt(now.minusDays(2).minusMinutes(30))
+                .endedAt(now.minusDays(2).minusMinutes(6))
+                .durationSeconds(1458)
+                .peakViewers(182400)
+                .totalHearts(1240000)
+                .build());
+
+        // 4. ENDED LIVE REPLAY #2
+        livestreamRepository.save(Livestream.builder()
+                .artist(minjuProfile)
+                .fandom(illit)
+                .title("MINJU's Birthday Cafe & Late Night Acoustic Playlist Q&A")
+                .description("Singing acoustic covers requested by fans in the live chat and decorating birthday cookies.")
+                .coverImageUrl("/sites/weverse/hero/slide-06.webp")
+                .provider(LivestreamProvider.MP4.name())
+                .providerChannelId("illit-minju-bday-replay")
+                .playbackUrl("https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerFun.mp4")
+                .status(LivestreamStatus.ENDED.name())
+                .scheduledAt(now.minusDays(5).minusHours(2))
+                .startedAt(now.minusDays(5).minusMinutes(45))
+                .endedAt(now.minusDays(5).minusMinutes(6))
+                .durationSeconds(2325)
+                .peakViewers(145900)
+                .totalHearts(940800)
+                .build());
     }
 
     private static String sanitizeEmailSlug(String raw) {

@@ -33,7 +33,8 @@ public class SupabaseMediaStorageService implements MediaStorageService {
             "posts",
             "avatars",
             "banners",
-            "fan-letters"
+            "fan-letters",
+            "livestreams"
     );
 
     private final String supabaseUrl;
@@ -66,7 +67,7 @@ public class SupabaseMediaStorageService implements MediaStorageService {
             );
         }
 
-        String contentType = file.getContentType().toLowerCase();
+        String contentType = normalizeMimeType(file.getContentType());
         String ext = ALLOWED_MIME_TO_EXT.get(contentType);
         String fileName = UUID.randomUUID() + "." + ext;
         String objectPath = sanitizedFolder + "/" + uploaderUserId + "/" + fileName;
@@ -97,6 +98,33 @@ public class SupabaseMediaStorageService implements MediaStorageService {
         return new MediaUploadResponse(publicUrl, fileName, contentType, file.getSize(), bucket);
     }
 
+    @Override
+    public void deleteByPublicUrl(String publicUrl) {
+        if (publicUrl == null || publicUrl.isBlank() || supabaseUrl.isBlank() || serviceRoleKey.isBlank()) {
+            return;
+        }
+        String trimmed = publicUrl.trim();
+        String prefix = supabaseUrl + "/storage/v1/object/public/" + bucket + "/";
+        if (!trimmed.startsWith(prefix)) {
+            return;
+        }
+        String objectPath = trimmed.substring(prefix.length());
+        if (objectPath.isBlank()) {
+            return;
+        }
+        String deleteEndpoint = supabaseUrl + "/storage/v1/object/" + bucket + "/" + objectPath;
+        try {
+            restClient.delete()
+                    .uri(deleteEndpoint)
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + serviceRoleKey)
+                    .header("apikey", serviceRoleKey)
+                    .retrieve()
+                    .toBodilessEntity();
+        } catch (Exception ignored) {
+            // Storage cleanup failure should not block database management operations
+        }
+    }
+
     void validateFile(MultipartFile file) {
         if (file == null || file.isEmpty()) {
             throw new BadRequestException("Uploaded file must not be empty");
@@ -104,12 +132,21 @@ public class SupabaseMediaStorageService implements MediaStorageService {
         if (file.getSize() > maxFileSizeBytes) {
             throw new BadRequestException("File exceeds maximum allowed size of " + (maxFileSizeBytes / (1024 * 1024)) + " MB");
         }
-        String contentType = file.getContentType();
-        if (contentType == null || !ALLOWED_MIME_TO_EXT.containsKey(contentType.toLowerCase())) {
+        String contentType = normalizeMimeType(file.getContentType());
+        if (contentType == null || !ALLOWED_MIME_TO_EXT.containsKey(contentType)) {
             throw new BadRequestException(
                     "Unsupported file type. Allowed types: JPEG, PNG, WEBP, GIF, MP4, WEBM"
             );
         }
+    }
+
+    private String normalizeMimeType(String rawContentType) {
+        if (rawContentType == null || rawContentType.isBlank()) {
+            return null;
+        }
+        int semicolonIdx = rawContentType.indexOf(';');
+        String base = semicolonIdx >= 0 ? rawContentType.substring(0, semicolonIdx) : rawContentType;
+        return base.trim().toLowerCase();
     }
 
     String sanitizeFolder(String folder) {
@@ -118,7 +155,7 @@ public class SupabaseMediaStorageService implements MediaStorageService {
         }
         String normalized = folder.trim().toLowerCase();
         if (!ALLOWED_FOLDERS.contains(normalized)) {
-            throw new BadRequestException("Invalid upload folder. Allowed values: posts, avatars, banners, fan-letters");
+            throw new BadRequestException("Invalid upload folder. Allowed values: posts, avatars, banners, fan-letters, livestreams");
         }
         return normalized;
     }

@@ -5,8 +5,8 @@ spring:
     active: dev
   servlet:
     multipart:
-      max-file-size: 10MB
-      max-request-size: 12MB
+      max-file-size: 50MB
+      max-request-size: 55MB
 
 app:
   jwt:
@@ -21,7 +21,7 @@ app:
     default-limit: 120
     default-window-seconds: 60
   storage:
-    max-file-size-bytes: 10485760
+    max-file-size-bytes: 52428800
     supabase:
       url: ${SUPABASE_URL:}
       service-role-key: ${SUPABASE_SERVICE_ROLE_KEY:}

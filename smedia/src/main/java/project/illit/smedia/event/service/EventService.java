@@ -58,8 +58,29 @@ public class EventService {
             Integer viewerUserId,
             Pageable pageable
     ) {
-        boolean filterByFandom = fandomId != null;
-        int safeFandomId = fandomId != null ? fandomId : -1;
+        return browseEvents(fandomId, null, includeGlobal, rawType, rawKeyword, viewerUserId, pageable);
+    }
+
+    @Transactional(readOnly = true)
+    public PageResponse<EventResponse> browseEvents(
+            Integer fandomId,
+            String fandomName,
+            boolean includeGlobal,
+            String rawType,
+            String rawKeyword,
+            Integer viewerUserId,
+            Pageable pageable
+    ) {
+        Integer effectiveFandomId = fandomId;
+        boolean hasFandomName = fandomName != null && !fandomName.isBlank();
+        if (effectiveFandomId == null && hasFandomName) {
+            effectiveFandomId = fandomRepo.findByNameIgnoreCase(fandomName.trim())
+                    .map(OfficialFandom::getId)
+                    .orElse(-1);
+        }
+
+        boolean filterByFandom = effectiveFandomId != null || hasFandomName;
+        int safeFandomId = effectiveFandomId != null ? effectiveFandomId : -1;
 
         boolean filterByType = rawType != null && !rawType.isBlank();
         String safeType = filterByType

@@ -55,7 +55,9 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST,
                                 "/api/v1/auth/register",
                                 "/api/v1/auth/login",
-                                "/api/v1/auth/refresh"
+                                "/api/v1/auth/refresh",
+                                "/api/v1/livestreams/*/hearts",
+                                "/api/v1/livestreams/*/signal"
                         ).permitAll()
                         .requestMatchers(HttpMethod.GET,
                                 "/api/v1/users/me",
@@ -63,6 +65,7 @@ public class SecurityConfig {
                                 "/api/v1/fandoms/*/members",
                                 "/api/v1/fan-letters/me",
                                 "/api/v1/artists/me/fan-letters",
+                                "/api/v1/artists/me/livestreams",
                                 "/api/v1/events/applications/me"
                         ).authenticated()
                         .requestMatchers(HttpMethod.GET,
@@ -81,6 +84,7 @@ public class SecurityConfig {
                                 "/api/v1/fandoms/*/posts",
                                 "/api/v1/fandoms/*/media",
                                 "/api/v1/fandoms/*/fan-letters",
+                                "/api/v1/fandoms/*/livestreams",
                                 "/api/v1/posts/*",
                                 "/api/v1/posts/*/comments",
                                 "/api/v1/posts/*/reactions",
@@ -89,6 +93,10 @@ public class SecurityConfig {
                                 "/api/v1/fan-letters/*",
                                 "/api/v1/events",
                                 "/api/v1/events/*",
+                                "/api/v1/livestreams",
+                                "/api/v1/livestreams/*",
+                                "/api/v1/livestreams/*/messages",
+                                "/api/v1/livestreams/*/events",
                                 "/api/v1/search",
                                 "/api/v1/search/**"
                         ).permitAll()

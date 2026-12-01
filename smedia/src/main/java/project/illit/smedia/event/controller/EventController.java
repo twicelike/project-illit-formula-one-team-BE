@@ -26,6 +26,7 @@ public class EventController {
     public ResponseEntity<ApiResponse<PageResponse<EventResponse>>> listPublicEvents(
             @AuthenticationPrincipal CustomUserDetails usr,
             @RequestParam(required = false) Integer fandomId,
+            @RequestParam(required = false) String fandomName,
             @RequestParam(defaultValue = "true") boolean includeGlobal,
             @RequestParam(required = false) String type,
             @RequestParam(required = false) String keyword,
@@ -34,7 +35,7 @@ public class EventController {
     ) {
         var pg = PageRequest.of(page, Math.min(size, 100), Sort.by(Sort.Direction.DESC, "createdAt"));
         Integer uid = usr != null ? usr.getId() : null;
-        return ResponseEntity.ok(ApiResponse.ok(svc.browseEvents(fandomId, includeGlobal, type, keyword, uid, pg)));
+        return ResponseEntity.ok(ApiResponse.ok(svc.browseEvents(fandomId, fandomName, includeGlobal, type, keyword, uid, pg)));
     }
 
     @GetMapping("/events/{eventId}")
