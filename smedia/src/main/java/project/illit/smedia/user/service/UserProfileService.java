@@ -58,7 +58,12 @@ public class UserProfileService {
         User user = requireUser(userId);
         user.setName(request.name().trim());
         if (request.avatar() != null) {
-            user.setAvatar(request.avatar().trim());
+            String trimmedAvatar = request.avatar().trim();
+            user.setAvatar(trimmedAvatar);
+            artistProfileRepository.findWithDetailsByUserId(userId).ifPresent(artistProfile -> {
+                artistProfile.setAvatar(trimmedAvatar);
+                artistProfileRepository.save(artistProfile);
+            });
         }
         User updated = userRepository.save(user);
         return buildProfileResponse(updated, true);

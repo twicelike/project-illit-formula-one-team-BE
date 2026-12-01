@@ -42,6 +42,7 @@ public class SupabaseMediaStorageService implements MediaStorageService {
     private final String bucket;
     private final long maxFileSizeBytes;
     private final RestClient restClient;
+    private volatile boolean bucketEnsured = false;
 
     public SupabaseMediaStorageService(
             @Value("${app.storage.supabase.url:}") String supabaseUrl,
@@ -79,6 +80,8 @@ public class SupabaseMediaStorageService implements MediaStorageService {
             throw new AppException(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to read uploaded file bytes");
         }
 
+        ensurePublicBucket();
+
         String uploadEndpoint = supabaseUrl + "/storage/v1/object/" + bucket + "/" + objectPath;
         try {
             restClient.post()
@@ -96,6 +99,44 @@ public class SupabaseMediaStorageService implements MediaStorageService {
 
         String publicUrl = supabaseUrl + "/storage/v1/object/public/" + bucket + "/" + objectPath;
         return new MediaUploadResponse(publicUrl, fileName, contentType, file.getSize(), bucket);
+    }
+
+    private void ensurePublicBucket() {
+        if (bucketEnsured || supabaseUrl.isBlank() || serviceRoleKey.isBlank()) {
+            return;
+        }
+        synchronized (this) {
+            if (bucketEnsured) {
+                return;
+            }
+            try {
+                restClient.put()
+                        .uri(supabaseUrl + "/storage/v1/bucket/" + bucket)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + serviceRoleKey)
+                        .header("apikey", serviceRoleKey)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body(Map.of("public", true))
+                        .retrieve()
+                        .toBodilessEntity();
+                bucketEnsured = true;
+                return;
+            } catch (Exception ignored) {
+                // Bucket may not exist yet; attempt to create it below
+            }
+            try {
+                restClient.post()
+                        .uri(supabaseUrl + "/storage/v1/bucket")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + serviceRoleKey)
+                        .header("apikey", serviceRoleKey)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body(Map.of("id", bucket, "name", bucket, "public", true))
+                        .retrieve()
+                        .toBodilessEntity();
+                bucketEnsured = true;
+            } catch (Exception ignored) {
+                // Non-fatal: proceed to upload attempt
+            }
+        }
     }
 
     @Override

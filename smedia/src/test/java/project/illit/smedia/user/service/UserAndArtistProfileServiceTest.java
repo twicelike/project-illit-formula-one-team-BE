@@ -13,6 +13,7 @@ import project.illit.smedia.fandom.service.CompanyService;
 import project.illit.smedia.user.dto.ArtistProfileResponse;
 import project.illit.smedia.user.dto.ChangePasswordRequest;
 import project.illit.smedia.user.dto.CreateArtistAccountRequest;
+import project.illit.smedia.user.dto.UpdateProfileRequest;
 import project.illit.smedia.user.dto.UserProfileResponse;
 import project.illit.smedia.user.entity.ArtistProfile;
 import project.illit.smedia.user.entity.MemberProfile;
@@ -152,5 +153,37 @@ class UserAndArtistProfileServiceTest {
         assertThat(response.stageName()).isEqualTo("MOKA");
         assertThat(response.verified()).isTrue();
         assertThat(response.company().name()).isEqualTo("BELIFT LAB");
+    }
+
+    @Test
+    void updateMyProfile_forArtist_syncsArtistProfileAvatar() {
+        User artistUser = User.builder()
+                .id(7)
+                .email("yunah@belift.kr")
+                .name("YUNAH")
+                .role(Role.builder().id(2).name("ARTIST").build())
+                .avatar("https://old.example.com/old.jpg")
+                .isActive(true)
+                .build();
+        ArtistProfile artistProfile = ArtistProfile.builder()
+                .userId(7)
+                .user(artistUser)
+                .stageName("YUNAH")
+                .avatar("https://old.example.com/old.jpg")
+                .build();
+
+        when(userRepository.findById(7)).thenReturn(Optional.of(artistUser));
+        when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(memberProfileRepository.findById(7)).thenReturn(Optional.empty());
+        when(artistProfileRepository.findWithDetailsByUserId(7)).thenReturn(Optional.of(artistProfile));
+        when(artistProfileRepository.save(any(ArtistProfile.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        UserProfileResponse res = userProfileService.updateMyProfile(
+                7,
+                new UpdateProfileRequest("YUNAH", "https://new.example.com/yunah-new.png")
+        );
+
+        assertThat(res.avatar()).isEqualTo("https://new.example.com/yunah-new.png");
+        assertThat(res.artistProfile().avatar()).isEqualTo("https://new.example.com/yunah-new.png");
     }
 }
