@@ -88,8 +88,13 @@ public class AuthService {
 
     @Transactional(readOnly = true)
     public AuthResponse refresh(RefreshTokenRequest request) {
-        String refreshToken = request.getRefreshToken().trim();
-        if (!jwtService.isTokenValid(refreshToken, JwtService.TOKEN_TYPE_REFRESH)) {
+        return refresh(request != null ? request.getRefreshToken() : null);
+    }
+
+    @Transactional(readOnly = true)
+    public AuthResponse refresh(String rawRefreshToken) {
+        String refreshToken = rawRefreshToken != null ? rawRefreshToken.trim() : "";
+        if (refreshToken.isBlank() || !jwtService.isTokenValid(refreshToken, JwtService.TOKEN_TYPE_REFRESH)) {
             throw new UnauthorizedException("Invalid or expired refresh token");
         }
 
@@ -103,18 +108,28 @@ public class AuthService {
             throw new ForbiddenException("Account is disabled");
         }
 
+        int tokenVer = jwtService.extractTokenVersion(claims);
+        int currentVer = user.getTokenVersion() != null ? user.getTokenVersion() : 0;
+        if (tokenVer != currentVer) {
+            throw new UnauthorizedException("Session invalidated, please sign in again");
+        }
+
         // Rotate refresh token so old one cannot be reused
         jwtService.revokeToken(refreshToken);
         return buildAuthResponse(user);
     }
 
     public void logout(String authorizationHeader, LogoutRequest request) {
+        logout(authorizationHeader, request != null ? request.getRefreshToken() : null);
+    }
+
+    public void logout(String authorizationHeader, String rawRefreshToken) {
         if (authorizationHeader != null && authorizationHeader.startsWith("Bearer ")) {
             String accessToken = authorizationHeader.substring(7).trim();
             jwtService.revokeToken(accessToken);
         }
-        if (request != null && request.getRefreshToken() != null && !request.getRefreshToken().isBlank()) {
-            jwtService.revokeToken(request.getRefreshToken().trim());
+        if (rawRefreshToken != null && !rawRefreshToken.isBlank()) {
+            jwtService.revokeToken(rawRefreshToken.trim());
         }
     }
 

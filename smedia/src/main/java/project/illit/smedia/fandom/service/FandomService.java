@@ -7,6 +7,7 @@ import org.springframework.transaction.annotation.Transactional;
 import project.illit.smedia.common.dto.PageResponse;
 import project.illit.smedia.common.exception.BadRequestException;
 import project.illit.smedia.common.exception.ConflictException;
+import project.illit.smedia.common.exception.ForbiddenException;
 import project.illit.smedia.common.exception.ResourceNotFoundException;
 import project.illit.smedia.fandom.dto.CreateFandomRequest;
 import project.illit.smedia.fandom.dto.FandomDetailResponse;
@@ -143,9 +144,31 @@ public class FandomService {
             boolean includeInactive,
             Pageable pageable
     ) {
+        return listFandomMembers(fandomId, roleFilter, null, includeInactive, pageable);
+    }
+
+    @Transactional(readOnly = true)
+    public PageResponse<FandomMemberResponse> listFandomMembers(
+            Integer fandomId,
+            String roleFilter,
+            Integer currentUserId,
+            boolean isAdmin,
+            Pageable pageable
+    ) {
         OfficialFandom fandom = requireFandom(fandomId);
-        if (!includeInactive && !FandomStatus.ACTIVE.name().equalsIgnoreCase(fandom.getStatus())) {
+        if (!isAdmin && !FandomStatus.ACTIVE.name().equalsIgnoreCase(fandom.getStatus())) {
             throw new ResourceNotFoundException("Fandom not found with id: " + fandomId);
+        }
+
+        if (!isAdmin) {
+            boolean isCommunityStaff = currentUserId != null
+                    && fandomMemberRepository.findByFandom_IdAndUser_Id(fandomId, currentUserId)
+                            .map(m -> FandomMemberRole.MODERATOR.name().equalsIgnoreCase(m.getRole())
+                                    || FandomMemberRole.ARTIST.name().equalsIgnoreCase(m.getRole()))
+                            .orElse(false);
+            if (!isCommunityStaff) {
+                throw new ForbiddenException("Only administrators or community staff can view the member directory");
+            }
         }
 
         Page<FandomMember> page;

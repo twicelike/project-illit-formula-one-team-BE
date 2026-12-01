@@ -3,6 +3,7 @@ package project.illit.smedia.fandom.dto;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
+import project.illit.smedia.common.validation.SafeMediaUrl;
 
 public record CreateFandomRequest(
         @NotNull(message = "Company id is required")
@@ -13,6 +14,7 @@ public record CreateFandomRequest(
         String name,
 
         @Size(max = 255, message = "Banner URL must not exceed 255 characters")
+        @SafeMediaUrl
         String bannerUrl,
 
         String status

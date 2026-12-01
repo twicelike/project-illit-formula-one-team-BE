@@ -26,6 +26,7 @@ import project.illit.smedia.livestream.dto.LivestreamMessageResponse;
 import project.illit.smedia.livestream.dto.LivestreamResponse;
 import project.illit.smedia.livestream.dto.UpdateLivestreamRequest;
 import project.illit.smedia.livestream.dto.UpdateLivestreamStatusRequest;
+import project.illit.smedia.livestream.dto.WebRtcSignalRequest;
 import project.illit.smedia.livestream.entity.Livestream;
 import project.illit.smedia.livestream.entity.LivestreamMessage;
 import project.illit.smedia.livestream.entity.LivestreamProvider;
@@ -45,6 +46,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 @Service
 @RequiredArgsConstructor
@@ -188,13 +190,8 @@ public class LivestreamService {
         return PageResponse.from(mapped);
     }
 
-    @Transactional
-    public LivestreamResponse getLivestreamAndRecordView(Integer liveId) {
-        return getLivestreamAndRecordView(liveId, null, false);
-    }
-
-    @Transactional
-    public LivestreamResponse getLivestreamAndRecordView(Integer liveId, Integer viewerUserId, boolean isAdmin) {
+    @Transactional(readOnly = true)
+    public Livestream requireAccessibleLivestream(Integer liveId, Integer viewerUserId, boolean isAdmin) {
         Livestream live = findLivestreamOrThrow(liveId);
         if ("HIDDEN".equalsIgnoreCase(live.getVisibility())) {
             boolean isHost = viewerUserId != null && live.getArtist() != null
@@ -203,6 +200,17 @@ public class LivestreamService {
                 throw new ResourceNotFoundException("Livestream not found with id: " + liveId);
             }
         }
+        return live;
+    }
+
+    @Transactional
+    public LivestreamResponse getLivestreamAndRecordView(Integer liveId) {
+        return getLivestreamAndRecordView(liveId, null, false);
+    }
+
+    @Transactional
+    public LivestreamResponse getLivestreamAndRecordView(Integer liveId, Integer viewerUserId, boolean isAdmin) {
+        Livestream live = requireAccessibleLivestream(liveId, viewerUserId, isAdmin);
         int active = Math.max(1, realtimeHub.getActiveViewers(liveId));
         int currentPeak = live.getPeakViewers() != null ? live.getPeakViewers() : 0;
         int nextViewers = Math.max(currentPeak + 1, active);
@@ -213,7 +221,12 @@ public class LivestreamService {
 
     @Transactional
     public LivestreamHeartResponse addHearts(Integer liveId, int rawCount) {
-        Livestream live = findLivestreamOrThrow(liveId);
+        return addHearts(liveId, rawCount, null, false);
+    }
+
+    @Transactional
+    public LivestreamHeartResponse addHearts(Integer liveId, int rawCount, Integer viewerUserId, boolean isAdmin) {
+        Livestream live = requireAccessibleLivestream(liveId, viewerUserId, isAdmin);
         int delta = Math.max(1, Math.min(rawCount, 50));
         livestreamRepo.addHearts(liveId, delta);
 
@@ -237,7 +250,12 @@ public class LivestreamService {
 
     @Transactional(readOnly = true)
     public List<LivestreamMessageResponse> listMessages(Integer liveId, int limit) {
-        findLivestreamOrThrow(liveId);
+        return listMessages(liveId, null, false, limit);
+    }
+
+    @Transactional(readOnly = true)
+    public List<LivestreamMessageResponse> listMessages(Integer liveId, Integer viewerUserId, boolean isAdmin, int limit) {
+        requireAccessibleLivestream(liveId, viewerUserId, isAdmin);
         int bounded = Math.max(1, Math.min(limit, 120));
         List<LivestreamMessage> latestFirst = messageRepo.findRecentByLivestreamId(
                 liveId, PageRequest.of(0, bounded)
@@ -247,6 +265,32 @@ public class LivestreamService {
         return chronological.stream()
                 .map(LivestreamMessageResponse::from)
                 .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public void relaySignal(Integer liveId, Integer actorUserId, boolean isAdmin, WebRtcSignalRequest body) {
+        Livestream live = requireAccessibleLivestream(liveId, actorUserId, isAdmin);
+        String type = body.type() != null ? body.type().trim().toUpperCase() : "";
+        if (!Set.of("OFFER", "ANSWER", "ICE_CANDIDATE", "VIEWER_JOIN", "BROADCASTER_READY").contains(type)) {
+            throw new BadRequestException("Unsupported WebRTC signal type");
+        }
+        if ("OFFER".equals(type) || "BROADCASTER_READY".equals(type)) {
+            boolean isHost = actorUserId != null && live.getArtist() != null
+                    && live.getArtist().getUserId().equals(actorUserId);
+            if (!isAdmin && !isHost) {
+                throw new ForbiddenException("Only the host artist or admin can broadcast WebRTC offers");
+            }
+        }
+        Map<String, Object> payload = body.payload();
+        if (payload != null && (payload.size() > 20 || payload.toString().length() > 16_384)) {
+            throw new BadRequestException("Signal payload exceeds maximum allowed size");
+        }
+        realtimeHub.sendSignal(liveId, new WebRtcSignalRequest(
+                type,
+                body.senderId().trim(),
+                body.targetId() != null ? body.targetId().trim() : null,
+                payload
+        ));
     }
 
     @Transactional

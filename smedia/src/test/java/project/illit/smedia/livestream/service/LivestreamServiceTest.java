@@ -6,7 +6,9 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.jdbc.core.JdbcTemplate;
+import project.illit.smedia.common.exception.BadRequestException;
 import project.illit.smedia.common.exception.ForbiddenException;
+import project.illit.smedia.common.exception.ResourceNotFoundException;
 import project.illit.smedia.fandom.entity.FandomMember;
 import project.illit.smedia.fandom.entity.OfficialFandom;
 import project.illit.smedia.fandom.repository.FandomMemberRepository;
@@ -19,6 +21,7 @@ import project.illit.smedia.livestream.dto.LivestreamMessageResponse;
 import project.illit.smedia.livestream.dto.LivestreamResponse;
 import project.illit.smedia.livestream.dto.UpdateLivestreamRequest;
 import project.illit.smedia.livestream.dto.UpdateLivestreamStatusRequest;
+import project.illit.smedia.livestream.dto.WebRtcSignalRequest;
 import project.illit.smedia.livestream.entity.Livestream;
 import project.illit.smedia.livestream.entity.LivestreamMessage;
 import project.illit.smedia.livestream.repository.LivestreamMessageRepository;
@@ -372,5 +375,47 @@ class LivestreamServiceTest {
         verify(livestreamRepo).delete(live);
         verify(mediaStorageService).deleteByPublicUrl("https://supa.example.com/vod.webm");
         verify(mediaStorageService).deleteByPublicUrl("https://supa.example.com/cover.jpg");
+    }
+
+    @Test
+    void hiddenLivestream_blocksMessagesHeartsAndSignalForRegularFans() {
+        Livestream hiddenLive = Livestream.builder()
+                .id(202)
+                .artist(yunahProfile)
+                .fandom(illitFandom)
+                .title("Secret Rehearsal")
+                .status("LIVE")
+                .visibility("HIDDEN")
+                .build();
+        when(livestreamRepo.findWithDetailsById(202)).thenReturn(Optional.of(hiddenLive));
+
+        assertThatThrownBy(() -> livestreamService.listMessages(202, 10, false, 50))
+                .isInstanceOf(ResourceNotFoundException.class);
+        assertThatThrownBy(() -> livestreamService.addHearts(202, 5, 10, false))
+                .isInstanceOf(ResourceNotFoundException.class);
+        assertThatThrownBy(() -> livestreamService.relaySignal(
+                202, 10, false, new WebRtcSignalRequest("VIEWER_JOIN", "peer-1", null, null)
+        )).isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    @Test
+    void relaySignal_blocksBroadcasterOfferFromNonHostAndRejectsUnknownTypes() {
+        Livestream publicLive = Livestream.builder()
+                .id(203)
+                .artist(yunahProfile)
+                .fandom(illitFandom)
+                .title("Open Practice")
+                .status("LIVE")
+                .visibility("PUBLIC")
+                .build();
+        when(livestreamRepo.findWithDetailsById(203)).thenReturn(Optional.of(publicLive));
+
+        assertThatThrownBy(() -> livestreamService.relaySignal(
+                203, 10, false, new WebRtcSignalRequest("OFFER", "peer-fan", "peer-2", java.util.Map.of())
+        )).isInstanceOf(ForbiddenException.class);
+
+        assertThatThrownBy(() -> livestreamService.relaySignal(
+                203, 2, false, new WebRtcSignalRequest("EVIL_SIGNAL", "peer-host", null, null)
+        )).isInstanceOf(BadRequestException.class);
     }
 }

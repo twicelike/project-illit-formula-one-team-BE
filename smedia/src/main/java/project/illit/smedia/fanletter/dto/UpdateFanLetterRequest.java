@@ -2,8 +2,8 @@ package project.illit.smedia.fanletter.dto;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
+import project.illit.smedia.common.validation.SafeMediaUrl;
 import project.illit.smedia.fanletter.entity.StickerItem;
 
 import java.util.List;
@@ -18,7 +18,7 @@ public record UpdateFanLetterRequest(
         Integer backgroundImageId,
 
         @Size(max = 255, message = "Background image URL must not exceed 255 characters")
-        @Pattern(regexp = "^$|^(/|https?://).+", message = "Background image URL must start with http://, https://, or /")
+        @SafeMediaUrl
         String backgroundImageUrl,
 
         Boolean clearBackgroundImage,

@@ -1,0 +1,13 @@
+server:
+  forward-headers-strategy: framework
+
+spring:
+  jpa:
+    show-sql: false
+    hibernate:
+      ddl-auto: validate
+
+app:
+  seed-initial-data: false
+  cookie:
+    secure: true

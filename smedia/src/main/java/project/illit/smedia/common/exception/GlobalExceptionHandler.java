@@ -1,6 +1,7 @@
 package project.illit.smedia.common.exception;
 
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -21,6 +22,9 @@ import java.util.Map;
 @Slf4j
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+
+    @Value("${app.storage.max-file-size-bytes:52428800}")
+    private long maxFileSizeBytes;
 
     @ExceptionHandler(TooManyRequestsException.class)
     public ResponseEntity<ApiResponse<Void>> handleTooManyRequests(TooManyRequestsException ex) {
@@ -78,9 +82,10 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(MaxUploadSizeExceededException.class)
     public ResponseEntity<ApiResponse<Void>> handleMaxUploadSize(MaxUploadSizeExceededException ex) {
+        long maxMb = Math.max(1L, maxFileSizeBytes / (1024L * 1024L));
         return ResponseEntity
                 .status(HttpStatus.CONTENT_TOO_LARGE)
-                .body(ApiResponse.error("Uploaded file exceeds the maximum allowed size (10MB)"));
+                .body(ApiResponse.error("Uploaded file exceeds the maximum allowed size (" + maxMb + "MB)"));
     }
 
     @ExceptionHandler(Exception.class)

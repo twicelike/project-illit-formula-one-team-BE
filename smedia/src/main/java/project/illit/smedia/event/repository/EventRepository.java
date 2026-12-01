@@ -1,9 +1,11 @@
 package project.illit.smedia.event.repository;
 
+import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import project.illit.smedia.event.entity.Event;
@@ -16,6 +18,10 @@ public interface EventRepository extends JpaRepository<Event, Integer> {
 
     @EntityGraph(attributePaths = {"admin", "fandom"})
     Optional<Event> findWithDetailsById(Integer id);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT e FROM Event e WHERE e.id = :id")
+    Optional<Event> findByIdForUpdate(@Param("id") Integer id);
 
     @EntityGraph(attributePaths = {"admin", "fandom"})
     @Query("""

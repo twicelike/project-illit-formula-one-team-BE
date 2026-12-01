@@ -11,6 +11,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import project.illit.smedia.common.dto.ApiResponse;
 import project.illit.smedia.common.dto.PageResponse;
+import project.illit.smedia.common.ratelimit.RateLimit;
 import project.illit.smedia.common.security.CustomUserDetails;
 import project.illit.smedia.event.dto.*;
 import project.illit.smedia.event.service.EventService;
@@ -22,6 +23,7 @@ public class EventController {
 
     private final EventService svc;
 
+    @RateLimit(limit = 100, windowSeconds = 60, name = "events-list")
     @GetMapping("/events")
     public ResponseEntity<ApiResponse<PageResponse<EventResponse>>> listPublicEvents(
             @AuthenticationPrincipal CustomUserDetails usr,
@@ -38,6 +40,7 @@ public class EventController {
         return ResponseEntity.ok(ApiResponse.ok(svc.browseEvents(fandomId, fandomName, includeGlobal, type, keyword, uid, pg)));
     }
 
+    @RateLimit(limit = 100, windowSeconds = 60, name = "events-detail")
     @GetMapping("/events/{eventId}")
     public ResponseEntity<ApiResponse<EventResponse>> viewEvent(
             @AuthenticationPrincipal CustomUserDetails usr,
@@ -47,6 +50,7 @@ public class EventController {
         return ResponseEntity.ok(ApiResponse.ok(svc.fetchEventById(eventId, uid)));
     }
 
+    @RateLimit(limit = 5, windowSeconds = 60, name = "events-apply")
     @PostMapping("/events/{eventId}/apply")
     public ResponseEntity<ApiResponse<EventApplicationResponse>> applyEvent(
             @AuthenticationPrincipal CustomUserDetails usr,
@@ -57,6 +61,7 @@ public class EventController {
                 .body(ApiResponse.ok("Ticket application submitted", ticket));
     }
 
+    @RateLimit(limit = 60, windowSeconds = 60, name = "events-my-tickets")
     @GetMapping("/events/applications/me")
     public ResponseEntity<ApiResponse<PageResponse<EventApplicationResponse>>> myTickets(
             @AuthenticationPrincipal CustomUserDetails usr,
@@ -67,6 +72,7 @@ public class EventController {
         return ResponseEntity.ok(ApiResponse.ok(svc.listMyApplications(usr.getId(), pg)));
     }
 
+    @RateLimit(limit = 30, windowSeconds = 60, name = "admin-events-create")
     @PreAuthorize("hasRole('ADMIN')")
     @PostMapping("/admin/events")
     public ResponseEntity<ApiResponse<EventResponse>> addEvent(
@@ -78,6 +84,7 @@ public class EventController {
                 .body(ApiResponse.ok("Event published", created));
     }
 
+    @RateLimit(limit = 30, windowSeconds = 60, name = "admin-events-update")
     @PreAuthorize("hasRole('ADMIN')")
     @PutMapping("/admin/events/{eventId}")
     public ResponseEntity<ApiResponse<EventResponse>> editEvent(
@@ -87,6 +94,7 @@ public class EventController {
         return ResponseEntity.ok(ApiResponse.ok("Event updated", svc.updateByAdmin(eventId, body)));
     }
 
+    @RateLimit(limit = 30, windowSeconds = 60, name = "admin-events-delete")
     @PreAuthorize("hasRole('ADMIN')")
     @DeleteMapping("/admin/events/{eventId}")
     public ResponseEntity<ApiResponse<Void>> dropEvent(@PathVariable Integer eventId) {
@@ -94,6 +102,7 @@ public class EventController {
         return ResponseEntity.ok(ApiResponse.ok("Event removed"));
     }
 
+    @RateLimit(limit = 60, windowSeconds = 60, name = "admin-event-apps-list")
     @PreAuthorize("hasRole('ADMIN')")
     @GetMapping("/admin/event-applications")
     public ResponseEntity<ApiResponse<PageResponse<EventApplicationResponse>>> browseTickets(
@@ -106,6 +115,7 @@ public class EventController {
         return ResponseEntity.ok(ApiResponse.ok(svc.listApplicationsForAdmin(eventId, status, pg)));
     }
 
+    @RateLimit(limit = 30, windowSeconds = 60, name = "admin-event-apps-status")
     @PreAuthorize("hasRole('ADMIN')")
     @PatchMapping("/admin/event-applications/{applicationId}/status")
     public ResponseEntity<ApiResponse<EventApplicationResponse>> reviewTicket(

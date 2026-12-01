@@ -1,5 +1,6 @@
 package project.illit.smedia.livestream.controller;
 
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
@@ -39,6 +40,7 @@ import project.illit.smedia.livestream.service.LivestreamRealtimeHub;
 import project.illit.smedia.livestream.service.LivestreamService;
 
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/v1")
@@ -48,6 +50,7 @@ public class LivestreamController {
     private final LivestreamService livestreamService;
     private final LivestreamRealtimeHub realtimeHub;
 
+    @RateLimit(limit = 60, windowSeconds = 60, name = "livestream-list")
     @GetMapping("/livestreams")
     public ResponseEntity<ApiResponse<PageResponse<LivestreamResponse>>> listLivestreams(
             @AuthenticationPrincipal CustomUserDetails usr,
@@ -72,6 +75,7 @@ public class LivestreamController {
         ));
     }
 
+    @RateLimit(limit = 60, windowSeconds = 60, name = "livestream-fandom-list")
     @GetMapping("/fandoms/{fandomId}/livestreams")
     public ResponseEntity<ApiResponse<PageResponse<LivestreamResponse>>> listFandomLivestreams(
             @AuthenticationPrincipal CustomUserDetails usr,
@@ -105,24 +109,51 @@ public class LivestreamController {
         ));
     }
 
+    @RateLimit(limit = 30, windowSeconds = 60, name = "livestream-sse-ticket")
+    @PostMapping("/livestreams/{liveId}/events-ticket")
+    public ResponseEntity<ApiResponse<Map<String, String>>> createRealtimeTicket(
+            @PathVariable Integer liveId,
+            @AuthenticationPrincipal CustomUserDetails usr
+    ) {
+        boolean isAdmin = hasRole(usr, "ROLE_ADMIN");
+        livestreamService.requireAccessibleLivestream(liveId, usr.getId(), isAdmin);
+        String ticket = realtimeHub.issueSseTicket(liveId, usr.getId(), isAdmin);
+        return ResponseEntity.ok(ApiResponse.ok(Map.of("ticket", ticket)));
+    }
+
     @RateLimit(limit = 30, windowSeconds = 60, name = "livestream-sse")
     @GetMapping(value = "/livestreams/{liveId}/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter streamRealtimeEvents(
             @PathVariable Integer liveId,
-            @RequestParam(required = false) String clientId
+            @AuthenticationPrincipal CustomUserDetails usr,
+            @RequestParam(required = false) String ticket,
+            HttpServletRequest request
     ) {
-        return realtimeHub.subscribe(liveId, clientId);
+        Integer viewerId = usr != null ? usr.getId() : null;
+        boolean isAdmin = hasRole(usr, "ROLE_ADMIN");
+        if (ticket != null && !ticket.isBlank()) {
+            var verifiedTicket = realtimeHub.consumeSseTicket(ticket, liveId);
+            if (verifiedTicket.isPresent()) {
+                viewerId = verifiedTicket.get().userId();
+                isAdmin = verifiedTicket.get().isAdmin();
+            }
+        }
+        livestreamService.requireAccessibleLivestream(liveId, viewerId, isAdmin);
+        return realtimeHub.subscribeWithIp(liveId, request.getRemoteAddr());
     }
 
     @RateLimit(limit = 60, windowSeconds = 60, name = "livestream-hearts")
     @PostMapping("/livestreams/{liveId}/hearts")
     public ResponseEntity<ApiResponse<LivestreamHeartResponse>> sendHearts(
             @PathVariable Integer liveId,
+            @AuthenticationPrincipal CustomUserDetails usr,
             @RequestBody(required = false) LivestreamHeartRequest body
     ) {
         int count = body != null ? body.resolvedCount() : 1;
+        Integer viewerId = usr != null ? usr.getId() : null;
+        boolean isAdmin = hasRole(usr, "ROLE_ADMIN");
         return ResponseEntity.ok(ApiResponse.ok(
-                livestreamService.addHearts(liveId, count)
+                livestreamService.addHearts(liveId, count, viewerId, isAdmin)
         ));
     }
 
@@ -130,10 +161,13 @@ public class LivestreamController {
     @GetMapping("/livestreams/{liveId}/messages")
     public ResponseEntity<ApiResponse<List<LivestreamMessageResponse>>> getMessages(
             @PathVariable Integer liveId,
+            @AuthenticationPrincipal CustomUserDetails usr,
             @RequestParam(defaultValue = "80") int limit
     ) {
+        Integer viewerId = usr != null ? usr.getId() : null;
+        boolean isAdmin = hasRole(usr, "ROLE_ADMIN");
         return ResponseEntity.ok(ApiResponse.ok(
-                livestreamService.listMessages(liveId, limit)
+                livestreamService.listMessages(liveId, viewerId, isAdmin, limit)
         ));
     }
 
@@ -274,9 +308,11 @@ public class LivestreamController {
     @PostMapping("/livestreams/{liveId}/signal")
     public ResponseEntity<ApiResponse<Void>> relaySignal(
             @PathVariable Integer liveId,
+            @AuthenticationPrincipal CustomUserDetails usr,
             @Valid @RequestBody WebRtcSignalRequest body
     ) {
-        realtimeHub.sendSignal(liveId, body);
+        boolean isAdmin = hasRole(usr, "ROLE_ADMIN");
+        livestreamService.relaySignal(liveId, usr.getId(), isAdmin, body);
         return ResponseEntity.ok(ApiResponse.ok("Signal relayed"));
     }
 

@@ -3,36 +3,96 @@ package project.illit.smedia.livestream.service;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+import project.illit.smedia.common.exception.TooManyRequestsException;
 import project.illit.smedia.livestream.dto.WebRtcSignalRequest;
 
 import java.io.IOException;
+import java.time.Instant;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 @Component
 public class LivestreamRealtimeHub {
 
     private static final long SSE_TIMEOUT_MS = 30 * 60 * 1000L; // 30 minutes
+    private static final int MAX_SUBSCRIBERS_PER_ROOM = 500;
+    private static final int MAX_SUBSCRIBERS_PER_IP = 10;
+    private static final long SSE_TICKET_TTL_SECONDS = 60L;
+
+    public record SseTicket(Integer livestreamId, Integer userId, boolean isAdmin, Instant expiresAt) {
+    }
 
     private final Map<Integer, Map<String, SseEmitter>> rooms = new ConcurrentHashMap<>();
+    private final Map<String, AtomicInteger> activeConnectionsByIp = new ConcurrentHashMap<>();
+    private final Map<String, SseTicket> sseTickets = new ConcurrentHashMap<>();
+
+    public String issueSseTicket(Integer livestreamId, Integer userId, boolean isAdmin) {
+        purgeExpiredTickets();
+        String token = UUID.randomUUID().toString().replace("-", "");
+        sseTickets.put(token, new SseTicket(
+                livestreamId,
+                userId,
+                isAdmin,
+                Instant.now().plusSeconds(SSE_TICKET_TTL_SECONDS)
+        ));
+        return token;
+    }
+
+    public Optional<SseTicket> consumeSseTicket(String ticket, Integer expectedLivestreamId) {
+        if (ticket == null || ticket.isBlank() || expectedLivestreamId == null) {
+            return Optional.empty();
+        }
+        SseTicket entry = sseTickets.remove(ticket.trim());
+        if (entry == null || entry.expiresAt().isBefore(Instant.now())) {
+            return Optional.empty();
+        }
+        if (!expectedLivestreamId.equals(entry.livestreamId())) {
+            return Optional.empty();
+        }
+        return Optional.of(entry);
+    }
+
+    private void purgeExpiredTickets() {
+        Instant now = Instant.now();
+        sseTickets.entrySet().removeIf(e -> e.getValue().expiresAt().isBefore(now));
+    }
 
     public SseEmitter subscribe(Integer livestreamId, String rawClientId) {
-        String clientId = (rawClientId != null && !rawClientId.isBlank())
-                ? rawClientId.trim()
-                : "viewer-" + UUID.randomUUID().toString().substring(0, 8);
+        return subscribeWithIp(livestreamId, "unknown");
+    }
 
-        SseEmitter emitter = new SseEmitter(SSE_TIMEOUT_MS);
+    public SseEmitter subscribeWithIp(Integer livestreamId, String remoteIp) {
+        String safeIp = (remoteIp != null && !remoteIp.isBlank()) ? remoteIp.trim() : "unknown";
         Map<String, SseEmitter> room = rooms.computeIfAbsent(livestreamId, ignored -> new ConcurrentHashMap<>());
-        SseEmitter previous = room.put(clientId, emitter);
-        if (previous != null) {
-            try {
-                previous.complete();
-            } catch (Exception ignored) {
-            }
+        if (room.size() >= MAX_SUBSCRIBERS_PER_ROOM) {
+            throw new TooManyRequestsException("Livestream room has reached maximum live capacity", 10L);
         }
 
+        AtomicInteger ipCounter = activeConnectionsByIp.computeIfAbsent(safeIp, ignored -> new AtomicInteger(0));
+        int currentIpConnections = ipCounter.incrementAndGet();
+        if (currentIpConnections > MAX_SUBSCRIBERS_PER_IP) {
+            ipCounter.decrementAndGet();
+            throw new TooManyRequestsException("Too many concurrent live stream connections from your network", 10L);
+        }
+
+        // Server generates opaque peer clientId so clients cannot overwrite/kick existing subscribers
+        String clientId = "peer-" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+
+        SseEmitter emitter = new SseEmitter(SSE_TIMEOUT_MS);
+        room.put(clientId, emitter);
+        AtomicBoolean cleaned = new AtomicBoolean(false);
+
         Runnable cleanup = () -> {
+            if (!cleaned.compareAndSet(false, true)) {
+                return;
+            }
+            if (ipCounter.decrementAndGet() <= 0) {
+                activeConnectionsByIp.remove(safeIp, ipCounter);
+            }
             Map<String, SseEmitter> currentRoom = rooms.get(livestreamId);
             if (currentRoom != null) {
                 currentRoom.remove(clientId, emitter);

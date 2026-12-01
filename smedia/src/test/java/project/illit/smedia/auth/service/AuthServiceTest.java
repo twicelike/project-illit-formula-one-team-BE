@@ -149,4 +149,26 @@ class AuthServiceTest {
         assertThat(jwtService.isTokenValid(refreshed.getAccessToken(), JwtService.TOKEN_TYPE_ACCESS)).isFalse();
         assertThat(jwtService.isTokenValid(refreshed.getRefreshToken(), JwtService.TOKEN_TYPE_REFRESH)).isFalse();
     }
+
+    @Test
+    void refresh_failsWhenUserTokenVersionWasIncremented() {
+        User fan = User.builder()
+                .id(12)
+                .email("fan@example.com")
+                .name("GLLIT")
+                .password(passwordEncoder.encode("password123"))
+                .role(Role.builder().id(3).name("FAN").build())
+                .isActive(true)
+                .tokenVersion(0)
+                .build();
+
+        when(userRepository.findByEmailIgnoreCase("fan@example.com")).thenReturn(Optional.of(fan));
+
+        AuthResponse loginRes = authService.login(new LoginRequest("fan@example.com", "password123"));
+        fan.setTokenVersion(1);
+
+        assertThatThrownBy(() -> authService.refresh(loginRes.getRefreshToken()))
+                .isInstanceOf(UnauthorizedException.class)
+                .hasMessageContaining("Session invalidated");
+    }
 }

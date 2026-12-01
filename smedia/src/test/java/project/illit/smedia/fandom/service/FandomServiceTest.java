@@ -12,6 +12,7 @@ import org.springframework.data.domain.PageRequest;
 import project.illit.smedia.common.dto.PageResponse;
 import project.illit.smedia.common.exception.BadRequestException;
 import project.illit.smedia.common.exception.ConflictException;
+import project.illit.smedia.common.exception.ForbiddenException;
 import project.illit.smedia.common.exception.ResourceNotFoundException;
 import project.illit.smedia.fandom.dto.CreateFandomRequest;
 import project.illit.smedia.fandom.dto.FandomDetailResponse;
@@ -209,5 +210,21 @@ class FandomServiceTest {
         when(companyService.requireCompany(1)).thenReturn(belift);
         assertThatThrownBy(() -> fandomService.createFandom(new CreateFandomRequest(1, "NEWGROUP", null, "INVALID_STATUS")))
                 .isInstanceOf(BadRequestException.class);
+    }
+
+    @Test
+    void listFandomMembers_blocksRegularMembersAndAllowsAdminOrStaff() {
+        FandomMember regularMember = FandomMember.builder().id(10L).fandom(illitFandom).role("MEMBER").build();
+        when(fandomRepository.findWithCompanyById(1)).thenReturn(Optional.of(illitFandom));
+        when(fandomMemberRepository.findByFandom_IdAndUser_Id(1, 5)).thenReturn(Optional.of(regularMember));
+
+        PageRequest pageable = PageRequest.of(0, 10);
+        assertThatThrownBy(() -> fandomService.listFandomMembers(1, null, 5, false, pageable))
+                .isInstanceOf(ForbiddenException.class);
+
+        when(fandomMemberRepository.findByFandom_Id(1, pageable))
+                .thenReturn(new PageImpl<>(List.of(regularMember), pageable, 1));
+        PageResponse<FandomMemberResponse> adminView = fandomService.listFandomMembers(1, null, 1, true, pageable);
+        assertThat(adminView.getItems()).hasSize(1);
     }
 }

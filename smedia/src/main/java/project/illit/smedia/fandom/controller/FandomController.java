@@ -108,8 +108,9 @@ public class FandomController {
             @RequestParam(defaultValue = "20") int size
     ) {
         Pageable pageable = PageRequest.of(page, Math.min(size, 100), Sort.by(Sort.Direction.DESC, "joinedAt"));
+        Integer viewerId = principal != null ? principal.getId() : null;
         return ResponseEntity.ok(ApiResponse.ok(
-                fandomService.listFandomMembers(fandomId, role, isAdmin(principal), pageable)
+                fandomService.listFandomMembers(fandomId, role, viewerId, isAdmin(principal), pageable)
         ));
     }
 

@@ -2,6 +2,7 @@ package project.illit.smedia.livestream.dto;
 
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
+import project.illit.smedia.common.validation.SafeMediaUrl;
 
 import java.time.LocalDateTime;
 
@@ -13,9 +14,11 @@ public record CreateLivestreamRequest(
         String title,
         @Size(max = 4000, message = "Description must not exceed 4000 characters")
         String description,
+        @SafeMediaUrl
         String coverImageUrl,
         String provider,
         String providerChannelId,
+        @SafeMediaUrl
         String playbackUrl,
         String status,
         LocalDateTime scheduledAt,

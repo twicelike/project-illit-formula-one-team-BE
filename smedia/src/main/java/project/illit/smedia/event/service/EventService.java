@@ -2,6 +2,7 @@ package project.illit.smedia.event.service;
 
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -114,7 +115,8 @@ public class EventService {
 
     @Transactional
     public EventApplicationResponse registerForEvent(Integer eventId, Integer userId) {
-        Event ev = findEventOrThrow(eventId);
+        Event ev = eventRepo.findByIdForUpdate(eventId)
+                .orElseThrow(() -> new ResourceNotFoundException("Event not found: " + eventId));
         User applicant = userRepo.findById(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("User account not found"));
 
@@ -137,13 +139,17 @@ public class EventService {
         }
 
         String code = issueUniqueTicketCode();
-        EventApplication saved = appRepo.save(EventApplication.builder()
-                .event(ev)
-                .user(applicant)
-                .ticketCode(code)
-                .status(EventApplicationStatus.PENDING.name())
-                .build());
-        return EventApplicationResponse.from(saved);
+        try {
+            EventApplication saved = appRepo.save(EventApplication.builder()
+                    .event(ev)
+                    .user(applicant)
+                    .ticketCode(code)
+                    .status(EventApplicationStatus.PENDING.name())
+                    .build());
+            return EventApplicationResponse.from(saved);
+        } catch (DataIntegrityViolationException ex) {
+            throw new ConflictException("You already hold a registration ticket for this event");
+        }
     }
 
     @Transactional(readOnly = true)

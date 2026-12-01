@@ -4,6 +4,7 @@ import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
+import project.illit.smedia.common.validation.SafeMediaUrl;
 
 import java.time.LocalDateTime;
 
@@ -18,7 +19,7 @@ public record CreateArtistAccountRequest(
         String name,
 
         @NotBlank(message = "Password is required")
-        @Size(min = 6, max = 100)
+        @Size(min = 8, max = 100, message = "Password must be between 8 and 100 characters")
         String password,
 
         @NotBlank(message = "Stage name is required")
@@ -28,6 +29,7 @@ public record CreateArtistAccountRequest(
         String bio,
 
         @Size(max = 255)
+        @SafeMediaUrl
         String avatar,
 
         @NotNull(message = "Company id is required")

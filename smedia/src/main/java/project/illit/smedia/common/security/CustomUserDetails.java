@@ -17,6 +17,7 @@ public class CustomUserDetails implements UserDetails {
     private final String password;
     private final String roleName;
     private final boolean active;
+    private final int tokenVersion;
     private final Collection<? extends GrantedAuthority> authorities;
 
     public CustomUserDetails(User user) {
@@ -25,6 +26,7 @@ public class CustomUserDetails implements UserDetails {
         this.password = user.getPassword();
         this.roleName = user.getRole() != null ? user.getRole().getName().toUpperCase() : "FAN";
         this.active = Boolean.TRUE.equals(user.getIsActive());
+        this.tokenVersion = user.getTokenVersion() != null ? user.getTokenVersion() : 0;
         this.authorities = List.of(new SimpleGrantedAuthority("ROLE_" + this.roleName));
     }
 

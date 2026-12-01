@@ -21,6 +21,7 @@ public class JwtService {
     private static final String CLAIM_USER_ID = "userId";
     private static final String CLAIM_ROLE = "role";
     private static final String CLAIM_TOKEN_TYPE = "tokenType";
+    private static final String CLAIM_TOKEN_VERSION = "ver";
 
     private final JwtProperties jwtProperties;
     private final TokenBlacklistService tokenBlacklistService;
@@ -36,6 +37,7 @@ public class JwtService {
         Instant now = Instant.now();
         Instant expiry = now.plusMillis(jwtProperties.getAccessTokenExpirationMs());
         String roleName = user.getRole() != null ? user.getRole().getName() : "FAN";
+        int tokenVersion = user.getTokenVersion() != null ? user.getTokenVersion() : 0;
 
         return Jwts.builder()
                 .id(UUID.randomUUID().toString())
@@ -43,6 +45,7 @@ public class JwtService {
                 .claim(CLAIM_USER_ID, user.getId())
                 .claim(CLAIM_ROLE, roleName)
                 .claim(CLAIM_TOKEN_TYPE, TOKEN_TYPE_ACCESS)
+                .claim(CLAIM_TOKEN_VERSION, tokenVersion)
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(expiry))
                 .signWith(signingKey)
@@ -52,12 +55,14 @@ public class JwtService {
     public String generateRefreshToken(User user) {
         Instant now = Instant.now();
         Instant expiry = now.plusMillis(jwtProperties.getRefreshTokenExpirationMs());
+        int tokenVersion = user.getTokenVersion() != null ? user.getTokenVersion() : 0;
 
         return Jwts.builder()
                 .id(UUID.randomUUID().toString())
                 .subject(user.getEmail())
                 .claim(CLAIM_USER_ID, user.getId())
                 .claim(CLAIM_TOKEN_TYPE, TOKEN_TYPE_REFRESH)
+                .claim(CLAIM_TOKEN_VERSION, tokenVersion)
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(expiry))
                 .signWith(signingKey)
@@ -110,7 +115,16 @@ public class JwtService {
         return claims.get(CLAIM_USER_ID, Integer.class);
     }
 
+    public int extractTokenVersion(Claims claims) {
+        Integer ver = claims.get(CLAIM_TOKEN_VERSION, Integer.class);
+        return ver != null ? ver : 0;
+    }
+
     public long getAccessTokenExpirationSeconds() {
         return jwtProperties.getAccessTokenExpirationMs() / 1000L;
+    }
+
+    public long getRefreshTokenExpirationSeconds() {
+        return jwtProperties.getRefreshTokenExpirationMs() / 1000L;
     }
 }

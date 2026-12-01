@@ -2,6 +2,7 @@ package project.illit.smedia.user.dto;
 
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
+import project.illit.smedia.common.validation.SafeMediaUrl;
 
 public record UpdateProfileRequest(
         @NotBlank(message = "Name is required")
@@ -9,6 +10,7 @@ public record UpdateProfileRequest(
         String name,
 
         @Size(max = 255, message = "Avatar URL must not exceed 255 characters")
+        @SafeMediaUrl
         String avatar
 ) {
 }

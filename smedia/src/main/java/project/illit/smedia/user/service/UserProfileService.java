@@ -79,6 +79,8 @@ public class UserProfileService {
             throw new BadRequestException("New password must be different from current password");
         }
         user.setPassword(passwordEncoder.encode(request.newPassword()));
+        int currentVersion = user.getTokenVersion() != null ? user.getTokenVersion() : 0;
+        user.setTokenVersion(currentVersion + 1);
         userRepository.save(user);
     }
 
@@ -99,6 +101,10 @@ public class UserProfileService {
         }
         User target = requireUser(targetUserId);
         target.setIsActive(active);
+        if (!active) {
+            int currentVersion = target.getTokenVersion() != null ? target.getTokenVersion() : 0;
+            target.setTokenVersion(currentVersion + 1);
+        }
         User updated = userRepository.save(target);
         return buildProfileResponse(updated, true);
     }

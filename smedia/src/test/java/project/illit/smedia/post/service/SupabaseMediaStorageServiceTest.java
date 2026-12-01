@@ -9,6 +9,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class SupabaseMediaStorageServiceTest {
 
+    private static final byte[] PNG_MAGIC_HEADER = new byte[]{
+            (byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13
+    };
+
     private final SupabaseMediaStorageService storageService =
             new SupabaseMediaStorageService("", "", "smedia-media", 1024);
 
@@ -25,6 +29,11 @@ class SupabaseMediaStorageServiceTest {
         MockMultipartFile exe = new MockMultipartFile("file", "bad.exe", "application/octet-stream", new byte[10]);
         assertThatThrownBy(() -> storageService.validateFile(exe))
                 .isInstanceOf(BadRequestException.class);
+
+        MockMultipartFile spoofedPng = new MockMultipartFile("file", "fake.png", "image/png", "MZ_FAKE_EXE".getBytes());
+        assertThatThrownBy(() -> storageService.validateFile(spoofedPng))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("does not match declared media type");
     }
 
     @Test
@@ -37,7 +46,7 @@ class SupabaseMediaStorageServiceTest {
 
     @Test
     void throwsClearMessageWhenSupabaseStorageIsNotConfigured() {
-        MockMultipartFile validImg = new MockMultipartFile("file", "pic.png", "image/png", new byte[64]);
+        MockMultipartFile validImg = new MockMultipartFile("file", "pic.png", "image/png", PNG_MAGIC_HEADER);
         assertThatThrownBy(() -> storageService.upload(validImg, "posts", 5))
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("Supabase Storage is not configured");

@@ -58,6 +58,42 @@ class RateLimitTest {
         assertThat(res3.getHeader("Retry-After")).isNotBlank();
     }
 
+    @Test
+    void interceptor_ignoresSpoofedForwardedHeadersForSameRemoteAddr() throws Exception {
+        InMemorySlidingWindowRateLimitStore store = new InMemorySlidingWindowRateLimitStore();
+        RateLimitInterceptor interceptor = new RateLimitInterceptor(store, true, 120, 60);
+
+        DummyController controller = new DummyController();
+        HandlerMethod handlerMethod = new HandlerMethod(controller, DummyController.class.getMethod("limitedEndpoint"));
+
+        MockHttpServletRequest req1 = new MockHttpServletRequest("POST", "/api/v1/auth/login");
+        req1.setRemoteAddr("198.51.100.25");
+        req1.addHeader("X-Forwarded-For", "1.1.1.1");
+        assertThat(interceptor.preHandle(req1, new MockHttpServletResponse(), handlerMethod)).isTrue();
+
+        MockHttpServletRequest req2 = new MockHttpServletRequest("POST", "/api/v1/auth/login");
+        req2.setRemoteAddr("198.51.100.25");
+        req2.addHeader("X-Forwarded-For", "2.2.2.2");
+        assertThat(interceptor.preHandle(req2, new MockHttpServletResponse(), handlerMethod)).isTrue();
+
+        MockHttpServletRequest req3 = new MockHttpServletRequest("POST", "/api/v1/auth/login");
+        req3.setRemoteAddr("198.51.100.25");
+        req3.addHeader("X-Forwarded-For", "3.3.3.3");
+        req3.addHeader("X-Real-IP", "4.4.4.4");
+        assertThatThrownBy(() -> interceptor.preHandle(req3, new MockHttpServletResponse(), handlerMethod))
+                .isInstanceOf(TooManyRequestsException.class);
+    }
+
+    @Test
+    void slidingWindowStore_evictsSingleHitStaleBuckets() {
+        InMemorySlidingWindowRateLimitStore store = new InMemorySlidingWindowRateLimitStore();
+        store.consume("login:ip:203.0.113.10", 5, 60);
+        assertThat(store.activeBucketCount()).isEqualTo(1);
+
+        store.evictStaleForTest(System.currentTimeMillis() + 15 * 60 * 1000L);
+        assertThat(store.activeBucketCount()).isZero();
+    }
+
     static class DummyController {
         @RateLimit(limit = 2, windowSeconds = 60, keyType = RateLimit.KeyType.IP)
         public void limitedEndpoint() {

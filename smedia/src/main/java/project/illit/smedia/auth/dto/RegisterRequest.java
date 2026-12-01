@@ -8,6 +8,7 @@ import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
+import project.illit.smedia.common.validation.SafeMediaUrl;
 
 @Getter
 @Setter
@@ -26,9 +27,10 @@ public class RegisterRequest {
     private String name;
 
     @NotBlank(message = "Password is required")
-    @Size(min = 6, max = 100, message = "Password must be between 6 and 100 characters")
+    @Size(min = 8, max = 100, message = "Password must be between 8 and 100 characters")
     private String password;
 
     @Size(max = 255, message = "Avatar URL must not exceed 255 characters")
+    @SafeMediaUrl
     private String avatar;
 }

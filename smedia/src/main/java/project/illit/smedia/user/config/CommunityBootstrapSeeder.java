@@ -2,9 +2,11 @@ package project.illit.smedia.user.config;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Profile;
 import org.springframework.core.annotation.Order;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -60,9 +62,10 @@ import java.util.List;
 
 @Slf4j
 @Component
+@Profile("dev")
 @Order(2)
 @RequiredArgsConstructor
-@ConditionalOnProperty(name = "app.seed-initial-data", havingValue = "true", matchIfMissing = true)
+@ConditionalOnProperty(name = "app.seed-initial-data", havingValue = "true", matchIfMissing = false)
 public class CommunityBootstrapSeeder implements ApplicationRunner {
 
     private final RoleRepository roleRepository;
@@ -83,6 +86,9 @@ public class CommunityBootstrapSeeder implements ApplicationRunner {
     private final LivestreamMessageRepository livestreamMessageRepository;
     private final JdbcTemplate jdbcTemplate;
     private final PasswordEncoder passwordEncoder;
+
+    @Value("${app.seed-default-password:}")
+    private String seedDefaultPassword;
 
     private record SeedFandomDef(
             String name,
@@ -164,11 +170,16 @@ public class CommunityBootstrapSeeder implements ApplicationRunner {
     @Transactional
     public void run(ApplicationArguments args) {
         try {
+            if (seedDefaultPassword == null || seedDefaultPassword.isBlank()) {
+                log.warn("Skipping dev seed users because app.seed-default-password is not configured.");
+                return;
+            }
+
             Role fanRole = ensureRole(RoleName.FAN);
             Role artistRole = ensureRole(RoleName.ARTIST);
             Role adminRole = ensureRole(RoleName.ADMIN);
 
-            String defaultEncodedPass = passwordEncoder.encode("123456");
+            String defaultEncodedPass = passwordEncoder.encode(seedDefaultPassword);
 
             User adminUser = ensureAdminUser("admin@weverse.local", "Weverse Admin", defaultEncodedPass, adminRole);
             User demoFan = ensureFanUser("fan@weverse.local", "GLLIT_Global", defaultEncodedPass, fanRole);

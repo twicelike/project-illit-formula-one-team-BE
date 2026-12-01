@@ -12,7 +12,14 @@ import project.illit.smedia.common.exception.AppException;
 import project.illit.smedia.common.exception.BadRequestException;
 import project.illit.smedia.post.dto.MediaUploadResponse;
 
+import javax.imageio.ImageIO;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -68,17 +75,18 @@ public class SupabaseMediaStorageService implements MediaStorageService {
             );
         }
 
-        String contentType = normalizeMimeType(file.getContentType());
-        String ext = ALLOWED_MIME_TO_EXT.get(contentType);
-        String fileName = UUID.randomUUID() + "." + ext;
-        String objectPath = sanitizedFolder + "/" + uploaderUserId + "/" + fileName;
-
         byte[] payload;
         try {
             payload = file.getBytes();
         } catch (IOException ex) {
             throw new AppException(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to read uploaded file bytes");
         }
+
+        String contentType = normalizeMimeType(file.getContentType());
+        payload = stripExifIfRasterImage(payload, contentType);
+        String ext = ALLOWED_MIME_TO_EXT.get(contentType);
+        String fileName = UUID.randomUUID() + "." + ext;
+        String objectPath = sanitizedFolder + "/" + uploaderUserId + "/" + fileName;
 
         ensurePublicBucket();
 
@@ -178,6 +186,75 @@ public class SupabaseMediaStorageService implements MediaStorageService {
             throw new BadRequestException(
                     "Unsupported file type. Allowed types: JPEG, PNG, WEBP, GIF, MP4, WEBM"
             );
+        }
+        byte[] header = readHeaderBytes(file, 16);
+        if (!matchesMagicBytes(header, contentType)) {
+            throw new BadRequestException("File content does not match declared media type");
+        }
+    }
+
+    private byte[] readHeaderBytes(MultipartFile file, int count) {
+        try (InputStream is = file.getInputStream()) {
+            byte[] buf = new byte[count];
+            int totalRead = 0;
+            while (totalRead < count) {
+                int r = is.read(buf, totalRead, count - totalRead);
+                if (r < 0) break;
+                totalRead += r;
+            }
+            return Arrays.copyOf(buf, totalRead);
+        } catch (IOException ex) {
+            throw new BadRequestException("Unable to inspect uploaded file header");
+        }
+    }
+
+    boolean matchesMagicBytes(byte[] header, String contentType) {
+        if (header == null || header.length < 4) {
+            return false;
+        }
+        return switch (contentType) {
+            case "image/jpeg" -> (header[0] & 0xFF) == 0xFF
+                    && (header[1] & 0xFF) == 0xD8
+                    && (header[2] & 0xFF) == 0xFF;
+            case "image/png" -> header.length >= 8
+                    && (header[0] & 0xFF) == 0x89
+                    && header[1] == 0x50 && header[2] == 0x4E && header[3] == 0x47
+                    && header[4] == 0x0D && header[5] == 0x0A && header[6] == 0x1A && header[7] == 0x0A;
+            case "image/webp" -> header.length >= 12
+                    && "RIFF".equals(new String(header, 0, 4, StandardCharsets.US_ASCII))
+                    && "WEBP".equals(new String(header, 8, 4, StandardCharsets.US_ASCII));
+            case "image/gif" -> header.length >= 6
+                    && ("GIF87a".equals(new String(header, 0, 6, StandardCharsets.US_ASCII))
+                    || "GIF89a".equals(new String(header, 0, 6, StandardCharsets.US_ASCII)));
+            case "video/mp4" -> header.length >= 8
+                    && "ftyp".equals(new String(header, 4, 4, StandardCharsets.US_ASCII));
+            case "video/webm" -> (header[0] & 0xFF) == 0x1A
+                    && (header[1] & 0xFF) == 0x45
+                    && (header[2] & 0xFF) == 0xDF
+                    && (header[3] & 0xFF) == 0xA3;
+            default -> false;
+        };
+    }
+
+    private byte[] stripExifIfRasterImage(byte[] payload, String contentType) {
+        if (!"image/jpeg".equals(contentType) && !"image/png".equals(contentType)) {
+            return payload;
+        }
+        String format = "image/jpeg".equals(contentType) ? "jpg" : "png";
+        try {
+            BufferedImage image = ImageIO.read(new ByteArrayInputStream(payload));
+            if (image == null) {
+                throw new BadRequestException("Corrupted or invalid image file");
+            }
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            if (!ImageIO.write(image, format, out)) {
+                return payload;
+            }
+            return out.toByteArray();
+        } catch (BadRequestException ex) {
+            throw ex;
+        } catch (IOException ex) {
+            throw new BadRequestException("Unable to process uploaded image");
         }
     }
 

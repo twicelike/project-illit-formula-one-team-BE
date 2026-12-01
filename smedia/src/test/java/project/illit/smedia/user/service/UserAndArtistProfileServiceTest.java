@@ -186,4 +186,20 @@ class UserAndArtistProfileServiceTest {
         assertThat(res.avatar()).isEqualTo("https://new.example.com/yunah-new.png");
         assertThat(res.artistProfile().avatar()).isEqualTo("https://new.example.com/yunah-new.png");
     }
+
+    @Test
+    void changePassword_incrementsTokenVersionToInvalidateOldSessions() {
+        User fan = User.builder()
+                .id(5)
+                .email("fan@example.com")
+                .password(passwordEncoder.encode("oldPassword1"))
+                .tokenVersion(2)
+                .build();
+        when(userRepository.findById(5)).thenReturn(Optional.of(fan));
+        when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        userProfileService.changePassword(5, new ChangePasswordRequest("oldPassword1", "newPassword2"));
+
+        assertThat(fan.getTokenVersion()).isEqualTo(3);
+    }
 }
