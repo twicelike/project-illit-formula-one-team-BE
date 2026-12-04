@@ -1,9 +1,12 @@
 package project.illit.smedia.fanletter.service;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import project.illit.smedia.audit.entity.AuditAction;
+import project.illit.smedia.audit.service.AuditLogService;
 import project.illit.smedia.common.dto.PageResponse;
 import project.illit.smedia.common.exception.BadRequestException;
 import project.illit.smedia.common.exception.ForbiddenException;
@@ -20,6 +23,8 @@ import project.illit.smedia.fanletter.entity.FanLetterStatus;
 import project.illit.smedia.fanletter.entity.LetterTemplate;
 import project.illit.smedia.fanletter.entity.StickerItem;
 import project.illit.smedia.fanletter.repository.FanLetterRepository;
+import project.illit.smedia.notification.entity.NotificationType;
+import project.illit.smedia.notification.service.NotificationService;
 import project.illit.smedia.post.entity.Media;
 import project.illit.smedia.post.entity.MediaStatus;
 import project.illit.smedia.post.entity.MediaTargetType;
@@ -48,6 +53,8 @@ public class FanLetterService {
     private final ArtistProfileRepository artistProfileRepository;
     private final UserRepository userRepository;
     private final MediaRepository mediaRepository;
+    private AuditLogService auditLogService;
+    private NotificationService notificationService;
 
     public FanLetterService(
             FanLetterRepository fanLetterRepository,
@@ -65,6 +72,16 @@ public class FanLetterService {
         this.artistProfileRepository = artistProfileRepository;
         this.userRepository = userRepository;
         this.mediaRepository = mediaRepository;
+    }
+
+    @Autowired(required = false)
+    public void setAuditLogService(AuditLogService auditLogService) {
+        this.auditLogService = auditLogService;
+    }
+
+    @Autowired(required = false)
+    public void setNotificationService(NotificationService notificationService) {
+        this.notificationService = notificationService;
     }
 
     @Transactional(readOnly = true)
@@ -217,6 +234,22 @@ public class FanLetterService {
             saved = fanLetterRepository.save(saved);
         }
 
+        if (notificationService != null) {
+            String preview = saved.getContent().length() > 90
+                    ? saved.getContent().substring(0, 90) + "..."
+                    : saved.getContent();
+            notificationService.notifyUser(
+                    recipient.getUserId(),
+                    senderId,
+                    null,
+                    NotificationType.FAN_LETTER,
+                    saved.getId(),
+                    "FAN_LETTER",
+                    "New fan letter from " + sender.getName(),
+                    preview
+            );
+        }
+
         return FanLetterResponse.from(saved, resolvedBgMedia);
     }
 
@@ -319,12 +352,45 @@ public class FanLetterService {
     @Transactional
     public FanLetterResponse updateLetterStatus(Integer letterId, String statusValue) {
         FanLetter letter = requireLetter(letterId);
+        String previousStatus = letter.getStatus();
         FanLetterStatus newStatus = FanLetterStatus.fromString(statusValue);
         letter.setStatus(newStatus.name());
         FanLetter updated = fanLetterRepository.save(letter);
 
         if (newStatus == FanLetterStatus.DELETED) {
             mediaRepository.softDeleteActiveByTarget(MediaTargetType.FAN_LETTER.name(), letterId);
+        }
+
+        if (auditLogService != null) {
+            Integer senderId = updated.getUser() != null ? updated.getUser().getId() : null;
+            Integer artistId = updated.getArtist() != null ? updated.getArtist().getUserId() : null;
+            Map<String, Object> oldValues = new java.util.LinkedHashMap<>();
+            oldValues.put("status", previousStatus);
+            oldValues.put("senderId", senderId);
+            oldValues.put("artistId", artistId);
+
+            Map<String, Object> newValues = new java.util.LinkedHashMap<>();
+            newValues.put("status", updated.getStatus());
+            newValues.put("senderId", senderId);
+            newValues.put("artistId", artistId);
+
+            auditLogService.record(AuditAction.UPDATE_FAN_LETTER_STATUS, "fan_letter", letterId, oldValues, newValues);
+        }
+
+        if (notificationService != null
+                && (newStatus == FanLetterStatus.HIDDEN || newStatus == FanLetterStatus.DELETED)
+                && !newStatus.name().equalsIgnoreCase(previousStatus)
+                && updated.getUser() != null) {
+            notificationService.notifyUser(
+                    updated.getUser().getId(),
+                    null,
+                    null,
+                    NotificationType.SYSTEM,
+                    letterId,
+                    "FAN_LETTER",
+                    "Fan letter status updated",
+                    "Your fan letter was marked as " + newStatus.name() + " by an administrator."
+            );
         }
 
         return FanLetterResponse.from(updated, loadSingleBackgroundMedia(updated.getBackgroundImageId()));

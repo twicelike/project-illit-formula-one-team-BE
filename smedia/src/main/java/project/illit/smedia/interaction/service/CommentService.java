@@ -1,5 +1,6 @@
 package project.illit.smedia.interaction.service;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -19,6 +20,8 @@ import project.illit.smedia.interaction.entity.Comment;
 import project.illit.smedia.interaction.entity.ReactionTargetType;
 import project.illit.smedia.interaction.repository.CommentRepository;
 import project.illit.smedia.interaction.repository.ReactionRepository;
+import project.illit.smedia.notification.entity.NotificationType;
+import project.illit.smedia.notification.service.NotificationService;
 import project.illit.smedia.post.dto.PostAuthorResponse;
 import project.illit.smedia.post.entity.Post;
 import project.illit.smedia.post.entity.PostStatus;
@@ -48,6 +51,7 @@ public class CommentService {
     private final FandomMemberRepository fandomMemberRepository;
     private final UserRepository userRepository;
     private final ArtistProfileRepository artistProfileRepository;
+    private NotificationService notificationService;
 
     public CommentService(
             CommentRepository commentRepository,
@@ -63,6 +67,11 @@ public class CommentService {
         this.fandomMemberRepository = fandomMemberRepository;
         this.userRepository = userRepository;
         this.artistProfileRepository = artistProfileRepository;
+    }
+
+    @Autowired(required = false)
+    public void setNotificationService(NotificationService notificationService) {
+        this.notificationService = notificationService;
     }
 
     @Transactional(readOnly = true)
@@ -240,6 +249,53 @@ public class CommentService {
         ArtistProfile artistProfile = isArtistUser(author)
                 ? artistProfileRepository.findWithDetailsByUserId(author.getId()).orElse(null)
                 : null;
+
+        if (notificationService != null) {
+            String actorLabel = artistProfile != null && artistProfile.getStageName() != null
+                    ? "Artist " + artistProfile.getStageName()
+                    : author.getName();
+            String preview = saved.getContent().length() > 100
+                    ? saved.getContent().substring(0, 100) + "..."
+                    : saved.getContent();
+
+            if (parentComment != null) {
+                Integer parentAuthorId = parentComment.getUser() != null ? parentComment.getUser().getId() : null;
+                notificationService.notifyUser(
+                        parentAuthorId,
+                        userId,
+                        fandomId,
+                        NotificationType.COMMENT_REPLY,
+                        postId,
+                        "COMMENT",
+                        actorLabel + " replied to your comment",
+                        preview
+                );
+                Integer postAuthorId = post.getUser() != null ? post.getUser().getId() : null;
+                if (postAuthorId != null && !postAuthorId.equals(parentAuthorId)) {
+                    notificationService.notifyUser(
+                            postAuthorId,
+                            userId,
+                            fandomId,
+                            NotificationType.POST_COMMENT,
+                            postId,
+                            "POST",
+                            actorLabel + " commented on your post",
+                            preview
+                    );
+                }
+            } else if (post.getUser() != null) {
+                notificationService.notifyUser(
+                        post.getUser().getId(),
+                        userId,
+                        fandomId,
+                        NotificationType.POST_COMMENT,
+                        postId,
+                        "POST",
+                        actorLabel + " commented on your post",
+                        preview
+                );
+            }
+        }
 
         return CommentResponse.from(
                 saved,

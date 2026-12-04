@@ -55,6 +55,16 @@ public interface FandomMemberRepository extends JpaRepository<FandomMember, Long
             """)
     List<Integer> findArtistUserIdsByFandomId(@Param("fandomId") Integer fandomId);
 
+    @Query("""
+            SELECT fm.user.id
+            FROM FandomMember fm
+            WHERE fm.fandom.id = :fandomId AND fm.user.id <> :excludeUserId
+            """)
+    List<Integer> findMemberUserIdsByFandomIdExcluding(
+            @Param("fandomId") Integer fandomId,
+            @Param("excludeUserId") Integer excludeUserId
+    );
+
     @EntityGraph(attributePaths = {"fandom", "fandom.company"})
     Page<FandomMember> findByUser_IdAndFandom_StatusIgnoreCaseOrderByJoinedAtDesc(
             Integer userId,

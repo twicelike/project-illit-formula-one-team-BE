@@ -1,10 +1,13 @@
 package project.illit.smedia.user.service;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import project.illit.smedia.audit.entity.AuditAction;
+import project.illit.smedia.audit.service.AuditLogService;
 import project.illit.smedia.common.dto.PageResponse;
 import project.illit.smedia.common.exception.BadRequestException;
 import project.illit.smedia.common.exception.ResourceNotFoundException;
@@ -25,6 +28,7 @@ public class UserProfileService {
     private final MemberProfileRepository memberProfileRepository;
     private final ArtistProfileRepository artistProfileRepository;
     private final PasswordEncoder passwordEncoder;
+    private AuditLogService auditLogService;
 
     public UserProfileService(
             UserRepository userRepository,
@@ -36,6 +40,11 @@ public class UserProfileService {
         this.memberProfileRepository = memberProfileRepository;
         this.artistProfileRepository = artistProfileRepository;
         this.passwordEncoder = passwordEncoder;
+    }
+
+    @Autowired(required = false)
+    public void setAuditLogService(AuditLogService auditLogService) {
+        this.auditLogService = auditLogService;
     }
 
     @Transactional(readOnly = true)
@@ -100,12 +109,26 @@ public class UserProfileService {
             throw new BadRequestException("Admin cannot disable their own account");
         }
         User target = requireUser(targetUserId);
+        boolean previousActive = Boolean.TRUE.equals(target.getIsActive());
         target.setIsActive(active);
         if (!active) {
             int currentVersion = target.getTokenVersion() != null ? target.getTokenVersion() : 0;
             target.setTokenVersion(currentVersion + 1);
         }
         User updated = userRepository.save(target);
+        if (auditLogService != null) {
+            java.util.Map<String, Object> oldValues = new java.util.LinkedHashMap<>();
+            oldValues.put("isActive", previousActive);
+            oldValues.put("email", updated.getEmail());
+            oldValues.put("name", updated.getName());
+
+            java.util.Map<String, Object> newValues = new java.util.LinkedHashMap<>();
+            newValues.put("isActive", active);
+            newValues.put("email", updated.getEmail());
+            newValues.put("name", updated.getName());
+
+            auditLogService.recordForAdmin(adminUserId, AuditAction.UPDATE_USER_STATUS, "user", targetUserId, oldValues, newValues);
+        }
         return buildProfileResponse(updated, true);
     }
 

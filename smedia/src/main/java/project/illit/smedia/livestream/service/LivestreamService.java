@@ -2,12 +2,15 @@ package project.illit.smedia.livestream.service;
 
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import project.illit.smedia.audit.entity.AuditAction;
+import project.illit.smedia.audit.service.AuditLogService;
 import project.illit.smedia.common.dto.PageResponse;
 import project.illit.smedia.common.exception.BadRequestException;
 import project.illit.smedia.common.exception.ForbiddenException;
@@ -33,6 +36,8 @@ import project.illit.smedia.livestream.entity.LivestreamProvider;
 import project.illit.smedia.livestream.entity.LivestreamStatus;
 import project.illit.smedia.livestream.repository.LivestreamMessageRepository;
 import project.illit.smedia.livestream.repository.LivestreamRepository;
+import project.illit.smedia.notification.entity.NotificationType;
+import project.illit.smedia.notification.service.NotificationService;
 import project.illit.smedia.post.service.MediaStorageService;
 import project.illit.smedia.user.entity.ArtistProfile;
 import project.illit.smedia.user.entity.RoleName;
@@ -61,6 +66,18 @@ public class LivestreamService {
     private final LivestreamRealtimeHub realtimeHub;
     private final MediaStorageService mediaStorageService;
     private final JdbcTemplate jdbcTemplate;
+    private AuditLogService auditLogService;
+    private NotificationService notificationService;
+
+    @Autowired(required = false)
+    public void setAuditLogService(AuditLogService auditLogService) {
+        this.auditLogService = auditLogService;
+    }
+
+    @Autowired(required = false)
+    public void setNotificationService(NotificationService notificationService) {
+        this.notificationService = notificationService;
+    }
 
     @PostConstruct
     public void ensureLivestreamSchema() {
@@ -436,6 +453,10 @@ public class LivestreamService {
             }
         }
 
+        if (status == LivestreamStatus.LIVE) {
+            notifyLiveStarted(saved);
+        }
+
         return toDetailResponse(saved);
     }
 
@@ -447,6 +468,7 @@ public class LivestreamService {
             UpdateLivestreamStatusRequest req
     ) {
         Livestream live = findLivestreamOrThrow(liveId);
+        String previousStatus = live.getStatus();
         boolean isHost = live.getArtist() != null && live.getArtist().getUserId().equals(actorUserId);
         boolean isFandomArtist = live.getFandom() != null && fandomMemberRepo
                 .findByFandom_IdAndUser_Id(live.getFandom().getId(), actorUserId)
@@ -494,9 +516,30 @@ public class LivestreamService {
 
         live.setStatus(nextStatus.name());
         Livestream updated = livestreamRepo.save(live);
+        if (nextStatus == LivestreamStatus.LIVE && !LivestreamStatus.LIVE.name().equalsIgnoreCase(previousStatus)) {
+            notifyLiveStarted(updated);
+        }
         LivestreamResponse dto = toDetailResponse(updated);
         realtimeHub.broadcast(liveId, "STATUS_CHANGED", dto);
         return dto;
+    }
+
+    private void notifyLiveStarted(Livestream live) {
+        if (notificationService == null || live.getFandom() == null || live.getArtist() == null) {
+            return;
+        }
+        String stageName = live.getArtist().getStageName() != null
+                ? live.getArtist().getStageName()
+                : (live.getArtist().getUser() != null ? live.getArtist().getUser().getName() : "Artist");
+        notificationService.notifyFandomMembers(
+                live.getFandom().getId(),
+                live.getArtist().getUserId(),
+                NotificationType.ARTIST_LIVE,
+                live.getId(),
+                "LIVESTREAM",
+                stageName + " is LIVE now!",
+                live.getTitle()
+        );
     }
 
     @Transactional
@@ -653,6 +696,8 @@ public class LivestreamService {
             AdminLivestreamModerationRequest req
     ) {
         Livestream live = findLivestreamOrThrow(liveId);
+        String previousVisibility = live.getVisibility();
+        Map<String, Object> before = livestreamSnapshot(live);
         boolean endedNow = false;
         LocalDateTime now = LocalDateTime.now();
 
@@ -678,6 +723,24 @@ public class LivestreamService {
 
         live.setUpdatedAt(now);
         Livestream saved = livestreamRepo.save(live);
+        if (auditLogService != null) {
+            auditLogService.record(AuditAction.MODERATE_LIVESTREAM, "livestream", liveId, before, livestreamSnapshot(saved));
+        }
+        if (notificationService != null
+                && "HIDDEN".equalsIgnoreCase(saved.getVisibility())
+                && !"HIDDEN".equalsIgnoreCase(previousVisibility)
+                && saved.getArtist() != null) {
+            notificationService.notifyUser(
+                    saved.getArtist().getUserId(),
+                    null,
+                    saved.getFandom() != null ? saved.getFandom().getId() : null,
+                    NotificationType.SYSTEM,
+                    liveId,
+                    "LIVESTREAM",
+                    "Livestream hidden by moderation",
+                    "Your livestream \"" + saved.getTitle() + "\" was hidden by an administrator."
+            );
+        }
         LivestreamResponse dto = toDetailResponse(saved);
         if (endedNow) {
             realtimeHub.broadcast(liveId, "STATUS_CHANGED", dto);
@@ -693,6 +756,7 @@ public class LivestreamService {
         if (!isHost && !isAdmin) {
             throw new ForbiddenException("You do not have permission to delete this livestream");
         }
+        Map<String, Object> before = livestreamSnapshot(live);
         String oldPlaybackUrl = live.getPlaybackUrl();
         String oldCoverUrl = live.getCoverImageUrl();
 
@@ -704,8 +768,36 @@ public class LivestreamService {
         messageRepo.deleteAllByLivestreamId(liveId);
         livestreamRepo.delete(live);
 
+        if (isAdmin && auditLogService != null) {
+            auditLogService.recordForAdmin(actorUserId, AuditAction.DELETE_LIVESTREAM, "livestream", liveId, before, null);
+        }
+        if (isAdmin && !isHost && notificationService != null && live.getArtist() != null) {
+            notificationService.notifyUser(
+                    live.getArtist().getUserId(),
+                    null,
+                    live.getFandom() != null ? live.getFandom().getId() : null,
+                    NotificationType.SYSTEM,
+                    liveId,
+                    "LIVESTREAM",
+                    "Livestream removed by administrator",
+                    "Your livestream \"" + live.getTitle() + "\" was removed by moderation."
+            );
+        }
+
         mediaStorageService.deleteByPublicUrl(oldPlaybackUrl);
         mediaStorageService.deleteByPublicUrl(oldCoverUrl);
+    }
+
+    private Map<String, Object> livestreamSnapshot(Livestream live) {
+        Map<String, Object> snap = new java.util.LinkedHashMap<>();
+        snap.put("id", live.getId());
+        snap.put("title", live.getTitle());
+        snap.put("artistId", live.getArtist() != null ? live.getArtist().getUserId() : null);
+        snap.put("fandomId", live.getFandom() != null ? live.getFandom().getId() : null);
+        snap.put("status", live.getStatus());
+        snap.put("visibility", live.getVisibility());
+        snap.put("chatEnabled", live.getChatEnabled());
+        return snap;
     }
 
     private ArtistProfile resolveHostArtist(

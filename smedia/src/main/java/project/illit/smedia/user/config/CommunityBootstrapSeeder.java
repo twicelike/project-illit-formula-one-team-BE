@@ -183,6 +183,7 @@ public class CommunityBootstrapSeeder implements ApplicationRunner {
 
             User adminUser = ensureAdminUser("admin@weverse.local", "Weverse Admin", defaultEncodedPass, adminRole);
             User demoFan = ensureFanUser("fan@weverse.local", "GLLIT_Global", defaultEncodedPass, fanRole);
+            User demoFan2 = ensureFanUser("fan2@weverse.local", "GLLIT_Minh", defaultEncodedPass, fanRole);
 
             seedLetterTemplates();
 
@@ -222,12 +223,20 @@ public class CommunityBootstrapSeeder implements ApplicationRunner {
             } else {
                 illitFandom = fandomRepository.findByNameIgnoreCase("ILLIT").orElse(null);
                 yunahUser = userRepository.findByEmailIgnoreCase("illit.yunah@artist.weverse.local").orElse(null);
+                syncLegacyDevPassword(yunahUser, defaultEncodedPass);
+                userRepository.findByEmailIgnoreCase("illit.minju@artist.weverse.local")
+                        .ifPresent(u -> syncLegacyDevPassword(u, defaultEncodedPass));
+                userRepository.findByEmailIgnoreCase("bts.rm@artist.weverse.local")
+                        .ifPresent(u -> syncLegacyDevPassword(u, defaultEncodedPass));
             }
 
             seedInitialEvents(adminUser, demoFan, illitFandom);
 
             if (illitFandom != null && demoFan != null) {
                 ensureFandomMembership(illitFandom, demoFan, FandomMemberRole.MEMBER.name());
+            }
+            if (illitFandom != null && demoFan2 != null) {
+                ensureFandomMembership(illitFandom, demoFan2, FandomMemberRole.MEMBER.name());
             }
 
             if (illitFandom != null && yunahUser != null && postRepository.count() == 0) {
@@ -266,14 +275,18 @@ public class CommunityBootstrapSeeder implements ApplicationRunner {
     }
 
     private User ensureAdminUser(String email, String name, String encodedPassword, Role adminRole) {
-        return userRepository.findByEmailIgnoreCase(email).orElseGet(() -> userRepository.save(User.builder()
+        User existing = userRepository.findByEmailIgnoreCase(email).orElse(null);
+        if (existing != null) {
+            return syncLegacyDevPassword(existing, encodedPassword);
+        }
+        return userRepository.save(User.builder()
                 .email(email)
                 .name(name)
                 .password(encodedPassword)
                 .role(adminRole)
                 .avatar("/sites/weverse/logo192.png")
                 .isActive(true)
-                .build()));
+                .build());
     }
 
     private void seedInitialEvents(User adminUser, User demoFan, OfficialFandom illitFandom) {
@@ -361,22 +374,35 @@ public class CommunityBootstrapSeeder implements ApplicationRunner {
     }
 
     private User ensureFanUser(String email, String name, String encodedPassword, Role fanRole) {
-        return userRepository.findByEmailIgnoreCase(email).orElseGet(() -> {
-            User saved = userRepository.save(User.builder()
-                    .email(email)
-                    .name(name)
-                    .password(encodedPassword)
-                    .role(fanRole)
-                    .avatar("/sites/weverse/artists/kep1er-logo.webp")
-                    .isActive(true)
-                    .build());
-            memberProfileRepository.save(MemberProfile.builder()
-                    .user(saved)
-                    .membershipTier("GLLIT MEMBERSHIP")
-                    .totalLoyaltyPoints(350)
-                    .build());
-            return saved;
-        });
+        User existing = userRepository.findByEmailIgnoreCase(email).orElse(null);
+        if (existing != null) {
+            return syncLegacyDevPassword(existing, encodedPassword);
+        }
+        User saved = userRepository.save(User.builder()
+                .email(email)
+                .name(name)
+                .password(encodedPassword)
+                .role(fanRole)
+                .avatar("/sites/weverse/artists/kep1er-logo.webp")
+                .isActive(true)
+                .build());
+        memberProfileRepository.save(MemberProfile.builder()
+                .user(saved)
+                .membershipTier("GLLIT MEMBERSHIP")
+                .totalLoyaltyPoints(350)
+                .build());
+        return saved;
+    }
+
+    private User syncLegacyDevPassword(User user, String targetEncodedPassword) {
+        if (user == null || "123456".equals(seedDefaultPassword)) {
+            return user;
+        }
+        if (passwordEncoder.matches("123456", user.getPassword())) {
+            user.setPassword(targetEncodedPassword);
+            return userRepository.save(user);
+        }
+        return user;
     }
 
     private User ensureArtistUser(
@@ -508,6 +534,17 @@ public class CommunityBootstrapSeeder implements ApplicationRunner {
     }
 
     private void seedInitialLivestreams(OfficialFandom illit, User yunahUser, User fan) {
+        try {
+            jdbcTemplate.update(
+                    "DELETE FROM public.livestream_message WHERE livestream_id IN (SELECT id FROM public.livestream WHERE provider_channel_id = 'illit-yunah-practice-live')"
+            );
+            jdbcTemplate.update(
+                    "DELETE FROM public.livestream WHERE provider_channel_id = 'illit-yunah-practice-live'"
+            );
+        } catch (Exception ignored) {
+            // Table may not exist yet on first run before Hibernate DDL
+        }
+
         if (livestreamRepository.count() > 0) {
             return;
         }
@@ -521,25 +558,7 @@ public class CommunityBootstrapSeeder implements ApplicationRunner {
 
         LocalDateTime now = LocalDateTime.now();
 
-        // 1. LIVE ON AIR broadcast
-        livestreamRepository.save(Livestream.builder()
-                .artist(yunahProfile)
-                .fandom(illit)
-                .title("YUNAH's Late Night Practice Room Live")
-                .description("GLLIT! Let's chat after dance practice, listen to our B-side tracks together, and read your fan letters live! Drop your questions in the live chat below.")
-                .coverImageUrl("/sites/weverse/hero/slide-15.webp")
-                .provider(LivestreamProvider.MP4.name())
-                .providerChannelId("illit-yunah-practice-live")
-                .playbackUrl("https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4")
-                .status(LivestreamStatus.LIVE.name())
-                .scheduledAt(now.minusMinutes(45))
-                .startedAt(now.minusMinutes(42))
-                .durationSeconds(0)
-                .peakViewers(14820)
-                .totalHearts(284590)
-                .build());
-
-        // 2. SCHEDULED upcoming broadcast
+        // 1. SCHEDULED upcoming broadcast
         livestreamRepository.save(Livestream.builder()
                 .artist(yunahProfile)
                 .fandom(illit)

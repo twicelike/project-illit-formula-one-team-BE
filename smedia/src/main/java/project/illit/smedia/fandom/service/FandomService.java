@@ -1,9 +1,12 @@
 package project.illit.smedia.fandom.service;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import project.illit.smedia.audit.entity.AuditAction;
+import project.illit.smedia.audit.service.AuditLogService;
 import project.illit.smedia.common.dto.PageResponse;
 import project.illit.smedia.common.exception.BadRequestException;
 import project.illit.smedia.common.exception.ConflictException;
@@ -45,6 +48,7 @@ public class FandomService {
     private final UserRepository userRepository;
     private final MemberProfileRepository memberProfileRepository;
     private final ArtistProfileRepository artistProfileRepository;
+    private AuditLogService auditLogService;
 
     public FandomService(
             OfficialFandomRepository fandomRepository,
@@ -60,6 +64,11 @@ public class FandomService {
         this.userRepository = userRepository;
         this.memberProfileRepository = memberProfileRepository;
         this.artistProfileRepository = artistProfileRepository;
+    }
+
+    @Autowired(required = false)
+    public void setAuditLogService(AuditLogService auditLogService) {
+        this.auditLogService = auditLogService;
     }
 
     @Transactional(readOnly = true)
@@ -236,12 +245,14 @@ public class FandomService {
                 .build();
 
         OfficialFandom saved = fandomRepository.save(entity);
+        recordAudit(AuditAction.CREATE_FANDOM, "official_fandom", saved.getId(), null, fandomSnapshot(saved));
         return FandomSummaryResponse.from(saved, 0L, 0L, null);
     }
 
     @Transactional
     public FandomSummaryResponse updateFandom(Integer fandomId, UpdateFandomRequest request) {
         OfficialFandom fandom = requireFandom(fandomId);
+        Map<String, Object> before = fandomSnapshot(fandom);
         String cleanName = request.name().trim();
 
         fandomRepository.findByNameIgnoreCase(cleanName)
@@ -259,6 +270,7 @@ public class FandomService {
         fandom.setStatus(status.name());
 
         OfficialFandom saved = fandomRepository.save(fandom);
+        recordAudit(AuditAction.UPDATE_FANDOM, "official_fandom", saved.getId(), before, fandomSnapshot(saved));
         long memberCount = fandomMemberRepository.countByFandom_Id(fandomId);
         long artistCount = fandomMemberRepository.countByFandom_IdAndRoleIgnoreCase(fandomId, FandomMemberRole.ARTIST.name());
         return FandomSummaryResponse.from(saved, memberCount, artistCount, null);
@@ -267,10 +279,18 @@ public class FandomService {
     @Transactional
     public FandomSummaryResponse updateFandomStatus(Integer fandomId, String statusValue) {
         OfficialFandom fandom = requireFandom(fandomId);
+        String previousStatus = fandom.getStatus();
         FandomStatus status = FandomStatus.fromString(statusValue);
         fandom.setStatus(status.name());
 
         OfficialFandom saved = fandomRepository.save(fandom);
+        recordAudit(
+                AuditAction.UPDATE_FANDOM_STATUS,
+                "official_fandom",
+                saved.getId(),
+                Map.of("status", previousStatus != null ? previousStatus : ""),
+                Map.of("status", saved.getStatus())
+        );
         long memberCount = fandomMemberRepository.countByFandom_Id(fandomId);
         long artistCount = fandomMemberRepository.countByFandom_IdAndRoleIgnoreCase(fandomId, FandomMemberRole.ARTIST.name());
         return FandomSummaryResponse.from(saved, memberCount, artistCount, null);
@@ -278,7 +298,10 @@ public class FandomService {
 
     @Transactional
     public void deleteFandom(Integer fandomId) {
-        fandomRepository.delete(requireFandom(fandomId));
+        OfficialFandom fandom = requireFandom(fandomId);
+        Map<String, Object> before = fandomSnapshot(fandom);
+        fandomRepository.delete(fandom);
+        recordAudit(AuditAction.DELETE_FANDOM, "official_fandom", fandomId, before, null);
     }
 
     @Transactional
@@ -299,8 +322,17 @@ public class FandomService {
             if (FandomMemberRole.ARTIST.name().equalsIgnoreCase(existing.getRole())) {
                 throw new ConflictException("Artist is already assigned to this fandom");
             }
+            String previousRole = existing.getRole();
             existing.setRole(FandomMemberRole.ARTIST.name());
-            return FandomMemberResponse.from(fandomMemberRepository.save(existing));
+            FandomMember saved = fandomMemberRepository.save(existing);
+            recordAudit(
+                    AuditAction.ASSIGN_ARTIST_TO_FANDOM,
+                    "fandom_member",
+                    fandomId,
+                    memberSnapshot(fandomId, artistUserId, previousRole),
+                    memberSnapshot(fandomId, artistUserId, saved.getRole())
+            );
+            return FandomMemberResponse.from(saved);
         }
 
         FandomMember membership = FandomMember.builder()
@@ -308,7 +340,15 @@ public class FandomService {
                 .user(artistUser)
                 .role(FandomMemberRole.ARTIST.name())
                 .build();
-        return FandomMemberResponse.from(fandomMemberRepository.save(membership));
+        FandomMember saved = fandomMemberRepository.save(membership);
+        recordAudit(
+                AuditAction.ASSIGN_ARTIST_TO_FANDOM,
+                "fandom_member",
+                fandomId,
+                null,
+                memberSnapshot(fandomId, artistUserId, saved.getRole())
+        );
+        return FandomMemberResponse.from(saved);
     }
 
     @Transactional
@@ -320,7 +360,9 @@ public class FandomService {
             throw new BadRequestException("Target user does not hold ARTIST role in this fandom");
         }
 
+        Map<String, Object> before = memberSnapshot(fandomId, artistUserId, membership.getRole());
         fandomMemberRepository.delete(membership);
+        recordAudit(AuditAction.REMOVE_ARTIST_FROM_FANDOM, "fandom_member", fandomId, before, null);
     }
 
     @Transactional
@@ -333,15 +375,50 @@ public class FandomService {
             throw new BadRequestException("Cannot assign ARTIST fandom role to a user without an artist profile");
         }
 
+        String previousRole = membership.getRole();
         membership.setRole(newRole.name());
-        return FandomMemberResponse.from(fandomMemberRepository.save(membership));
+        FandomMember saved = fandomMemberRepository.save(membership);
+        recordAudit(
+                AuditAction.UPDATE_FANDOM_MEMBER_ROLE,
+                "fandom_member",
+                fandomId,
+                memberSnapshot(fandomId, targetUserId, previousRole),
+                memberSnapshot(fandomId, targetUserId, saved.getRole())
+        );
+        return FandomMemberResponse.from(saved);
     }
 
     @Transactional
     public void removeMember(Integer fandomId, Integer targetUserId) {
         FandomMember membership = fandomMemberRepository.findByFandom_IdAndUser_Id(fandomId, targetUserId)
                 .orElseThrow(() -> new ResourceNotFoundException("Member not found in fandom"));
+        Map<String, Object> before = memberSnapshot(fandomId, targetUserId, membership.getRole());
         fandomMemberRepository.delete(membership);
+        recordAudit(AuditAction.REMOVE_FANDOM_MEMBER, "fandom_member", fandomId, before, null);
+    }
+
+    private void recordAudit(AuditAction action, String tableName, Integer recordId, Map<String, Object> oldValues, Map<String, Object> newValues) {
+        if (auditLogService != null) {
+            auditLogService.record(action, tableName, recordId, oldValues, newValues);
+        }
+    }
+
+    private Map<String, Object> fandomSnapshot(OfficialFandom fandom) {
+        Map<String, Object> snap = new java.util.LinkedHashMap<>();
+        snap.put("id", fandom.getId());
+        snap.put("name", fandom.getName());
+        snap.put("companyId", fandom.getCompany() != null ? fandom.getCompany().getId() : null);
+        snap.put("bannerUrl", fandom.getBannerUrl());
+        snap.put("status", fandom.getStatus());
+        return snap;
+    }
+
+    private Map<String, Object> memberSnapshot(Integer fandomId, Integer userId, String role) {
+        Map<String, Object> snap = new java.util.LinkedHashMap<>();
+        snap.put("fandomId", fandomId);
+        snap.put("userId", userId);
+        snap.put("role", role);
+        return snap;
     }
 
     public OfficialFandom requireFandom(Integer fandomId) {

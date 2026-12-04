@@ -1,10 +1,13 @@
 package project.illit.smedia.user.service;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import project.illit.smedia.audit.entity.AuditAction;
+import project.illit.smedia.audit.service.AuditLogService;
 import project.illit.smedia.common.dto.PageResponse;
 import project.illit.smedia.common.exception.ConflictException;
 import project.illit.smedia.common.exception.ResourceNotFoundException;
@@ -29,6 +32,7 @@ public class ArtistProfileService {
     private final RoleRepository roleRepository;
     private final CompanyService companyService;
     private final PasswordEncoder passwordEncoder;
+    private AuditLogService auditLogService;
 
     public ArtistProfileService(
             ArtistProfileRepository artistProfileRepository,
@@ -42,6 +46,11 @@ public class ArtistProfileService {
         this.roleRepository = roleRepository;
         this.companyService = companyService;
         this.passwordEncoder = passwordEncoder;
+    }
+
+    @Autowired(required = false)
+    public void setAuditLogService(AuditLogService auditLogService) {
+        this.auditLogService = auditLogService;
     }
 
     @Transactional(readOnly = true)
@@ -120,6 +129,16 @@ public class ArtistProfileService {
                 .build();
 
         ArtistProfile savedProfile = artistProfileRepository.save(profile);
+        if (auditLogService != null) {
+            java.util.Map<String, Object> newValues = new java.util.LinkedHashMap<>();
+            newValues.put("userId", savedUser.getId());
+            newValues.put("email", savedUser.getEmail());
+            newValues.put("name", savedUser.getName());
+            newValues.put("stageName", savedProfile.getStageName());
+            newValues.put("companyId", company.getId());
+            newValues.put("debutDate", savedProfile.getDebutDate());
+            auditLogService.record(AuditAction.CREATE_ARTIST_ACCOUNT, "artist_profile", savedUser.getId(), null, newValues);
+        }
         return ArtistProfileResponse.from(savedProfile);
     }
 }

@@ -1,5 +1,6 @@
 package project.illit.smedia.interaction.service;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -17,6 +18,8 @@ import project.illit.smedia.interaction.entity.Reaction;
 import project.illit.smedia.interaction.entity.ReactionTargetType;
 import project.illit.smedia.interaction.repository.CommentRepository;
 import project.illit.smedia.interaction.repository.ReactionRepository;
+import project.illit.smedia.notification.entity.NotificationType;
+import project.illit.smedia.notification.service.NotificationService;
 import project.illit.smedia.post.entity.Post;
 import project.illit.smedia.post.entity.PostStatus;
 import project.illit.smedia.post.repository.PostRepository;
@@ -41,6 +44,7 @@ public class ReactionService {
     private final CommentRepository commentRepository;
     private final UserRepository userRepository;
     private final ArtistProfileRepository artistProfileRepository;
+    private NotificationService notificationService;
 
     public ReactionService(
             ReactionRepository reactionRepository,
@@ -54,6 +58,11 @@ public class ReactionService {
         this.commentRepository = commentRepository;
         this.userRepository = userRepository;
         this.artistProfileRepository = artistProfileRepository;
+    }
+
+    @Autowired(required = false)
+    public void setNotificationService(NotificationService notificationService) {
+        this.notificationService = notificationService;
     }
 
     @Transactional
@@ -75,6 +84,20 @@ public class ReactionService {
         User user = requireUser(userId);
         saveReactionSafely(postId, targetType, user);
         postRepository.incrementTotalReactions(postId);
+        if (notificationService != null && post.getUser() != null) {
+            Integer fandomId = post.getFandom() != null ? post.getFandom().getId() : null;
+            String actorLabel = resolveActorLabel(user);
+            notificationService.notifyUser(
+                    post.getUser().getId(),
+                    userId,
+                    fandomId,
+                    NotificationType.POST_REACTION,
+                    postId,
+                    "POST",
+                    actorLabel + " cheered your post",
+                    actorLabel + " liked your post."
+            );
+        }
         return new ReactionToggleResponse(postId, targetType, true, currentCount + 1);
     }
 
@@ -100,7 +123,26 @@ public class ReactionService {
         User user = requireUser(userId);
         saveReactionSafely(commentId, targetType, user);
         commentRepository.incrementTotalReactions(commentId);
+        if (notificationService != null && comment.getUser() != null) {
+            Integer fandomId = comment.getPost().getFandom() != null ? comment.getPost().getFandom().getId() : null;
+            String actorLabel = resolveActorLabel(user);
+            notificationService.notifyUser(
+                    comment.getUser().getId(),
+                    userId,
+                    fandomId,
+                    NotificationType.COMMENT_REACTION,
+                    comment.getPost().getId(),
+                    "COMMENT",
+                    actorLabel + " liked your comment",
+                    actorLabel + " reacted to your comment."
+            );
+        }
         return new ReactionToggleResponse(commentId, targetType, true, currentCount + 1);
+    }
+
+    private String resolveActorLabel(User user) {
+        boolean isArtist = user.getRole() != null && RoleName.ARTIST.name().equalsIgnoreCase(user.getRole().getName());
+        return isArtist ? "Artist " + user.getName() : user.getName();
     }
 
     @Transactional(readOnly = true)

@@ -1,9 +1,12 @@
 package project.illit.smedia.post.service;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import project.illit.smedia.audit.entity.AuditAction;
+import project.illit.smedia.audit.service.AuditLogService;
 import project.illit.smedia.common.dto.PageResponse;
 import project.illit.smedia.common.exception.BadRequestException;
 import project.illit.smedia.common.exception.ForbiddenException;
@@ -16,6 +19,8 @@ import project.illit.smedia.fandom.repository.FandomMemberRepository;
 import project.illit.smedia.fandom.service.FandomService;
 import project.illit.smedia.interaction.repository.CommentRepository;
 import project.illit.smedia.interaction.repository.ReactionRepository;
+import project.illit.smedia.notification.entity.NotificationType;
+import project.illit.smedia.notification.service.NotificationService;
 import project.illit.smedia.post.dto.ArtistBadgeActor;
 import project.illit.smedia.post.dto.ArtistInteractionSummary;
 import project.illit.smedia.post.dto.CreatePostRequest;
@@ -59,6 +64,8 @@ public class PostService {
     private final ArtistProfileRepository artistProfileRepository;
     private final CommentRepository commentRepository;
     private final ReactionRepository reactionRepository;
+    private AuditLogService auditLogService;
+    private NotificationService notificationService;
 
     public PostService(
             PostRepository postRepository,
@@ -78,6 +85,16 @@ public class PostService {
         this.artistProfileRepository = artistProfileRepository;
         this.commentRepository = commentRepository;
         this.reactionRepository = reactionRepository;
+    }
+
+    @Autowired(required = false)
+    public void setAuditLogService(AuditLogService auditLogService) {
+        this.auditLogService = auditLogService;
+    }
+
+    @Autowired(required = false)
+    public void setNotificationService(NotificationService notificationService) {
+        this.notificationService = notificationService;
     }
 
     @Transactional(readOnly = true)
@@ -230,6 +247,24 @@ public class PostService {
                 ? artistProfileRepository.findWithDetailsByUserId(userId).orElse(null)
                 : null;
 
+        if (notificationService != null && Boolean.TRUE.equals(savedPost.getIsArtistPost())) {
+            String stageName = authorArtistProfile != null && authorArtistProfile.getStageName() != null
+                    ? authorArtistProfile.getStageName()
+                    : author.getName();
+            String preview = savedPost.getContent() != null && !savedPost.getContent().isBlank()
+                    ? (savedPost.getContent().length() > 100 ? savedPost.getContent().substring(0, 100) + "..." : savedPost.getContent())
+                    : "Shared new media in " + fandom.getName();
+            notificationService.notifyFandomMembers(
+                    fandomId,
+                    userId,
+                    NotificationType.ARTIST_POST,
+                    savedPost.getId(),
+                    "POST",
+                    stageName + " posted in " + fandom.getName(),
+                    preview
+            );
+        }
+
         return PostResponse.from(
                 savedPost,
                 PostAuthorResponse.from(author, authorArtistProfile),
@@ -313,12 +348,46 @@ public class PostService {
     @Transactional
     public PostResponse updatePostStatus(Integer postId, String statusValue) {
         Post post = requirePost(postId);
+        String previousStatus = post.getStatus();
         PostStatus newStatus = PostStatus.fromString(statusValue);
         post.setStatus(newStatus.name());
         Post updated = postRepository.save(post);
 
         if (newStatus == PostStatus.DELETED) {
             mediaRepository.softDeleteActiveByTarget(MediaTargetType.POST.name(), postId);
+        }
+
+        if (auditLogService != null) {
+            Integer fandomId = updated.getFandom() != null ? updated.getFandom().getId() : null;
+            Integer authorId = updated.getUser() != null ? updated.getUser().getId() : null;
+            Map<String, Object> oldValues = new java.util.LinkedHashMap<>();
+            oldValues.put("status", previousStatus);
+            oldValues.put("fandomId", fandomId);
+            oldValues.put("authorId", authorId);
+
+            Map<String, Object> newValues = new java.util.LinkedHashMap<>();
+            newValues.put("status", updated.getStatus());
+            newValues.put("fandomId", fandomId);
+            newValues.put("authorId", authorId);
+
+            auditLogService.record(AuditAction.UPDATE_POST_STATUS, "post", postId, oldValues, newValues);
+        }
+
+        if (notificationService != null
+                && (newStatus == PostStatus.HIDDEN || newStatus == PostStatus.DELETED)
+                && !newStatus.name().equalsIgnoreCase(previousStatus)
+                && updated.getUser() != null) {
+            Integer fandomId = updated.getFandom() != null ? updated.getFandom().getId() : null;
+            notificationService.notifyUser(
+                    updated.getUser().getId(),
+                    null,
+                    fandomId,
+                    NotificationType.SYSTEM,
+                    postId,
+                    "POST",
+                    "Post moderation update",
+                    "Your post was marked as " + newStatus.name() + " by an administrator."
+            );
         }
 
         return enrichSinglePost(updated, null);
