@@ -18,7 +18,10 @@ import project.illit.smedia.fandom.dto.CreateFandomRequest;
 import project.illit.smedia.fandom.dto.FandomDetailResponse;
 import project.illit.smedia.fandom.dto.FandomMemberResponse;
 import project.illit.smedia.fandom.dto.FandomSummaryResponse;
+import project.illit.smedia.fandom.dto.JoinFandomRequest;
 import project.illit.smedia.fandom.dto.MyCommunityResponse;
+import project.illit.smedia.fandom.dto.NicknameAvailabilityResponse;
+import project.illit.smedia.fandom.dto.UpdateCommunityNicknameRequest;
 import project.illit.smedia.fandom.dto.UpdateFandomMemberRoleRequest;
 import project.illit.smedia.fandom.dto.UpdateFandomRequest;
 import project.illit.smedia.fandom.dto.UpdateFandomStatusRequest;
@@ -116,15 +119,41 @@ public class FandomController {
 
     // ==================== JOIN / LEAVE COMMUNITY ====================
 
+    @RateLimit(limit = 30, windowSeconds = 60, name = "fandom-nickname-check")
+    @GetMapping("/fandoms/{fandomId}/nickname-availability")
+    public ResponseEntity<ApiResponse<NicknameAvailabilityResponse>> checkNicknameAvailability(
+            @AuthenticationPrincipal CustomUserDetails principal,
+            @PathVariable Integer fandomId,
+            @RequestParam String nickname
+    ) {
+        Integer userId = principal != null ? principal.getId() : null;
+        return ResponseEntity.ok(ApiResponse.ok(
+                fandomService.checkNicknameAvailability(fandomId, userId, nickname)
+        ));
+    }
+
     @RateLimit(limit = 15, windowSeconds = 60)
     @PostMapping("/fandoms/{fandomId}/join")
     public ResponseEntity<ApiResponse<FandomMemberResponse>> joinFandom(
             @AuthenticationPrincipal CustomUserDetails principal,
-            @PathVariable Integer fandomId
+            @PathVariable Integer fandomId,
+            @Valid @RequestBody(required = false) JoinFandomRequest request
     ) {
-        FandomMemberResponse joined = fandomService.joinFandom(fandomId, principal.getId());
+        String nickname = request != null ? request.nickname() : null;
+        FandomMemberResponse joined = fandomService.joinFandom(fandomId, principal.getId(), nickname);
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(ApiResponse.ok("Joined fandom successfully", joined));
+    }
+
+    @RateLimit(limit = 10, windowSeconds = 60, name = "fandom-nickname-update")
+    @PatchMapping("/fandoms/{fandomId}/me/nickname")
+    public ResponseEntity<ApiResponse<FandomMemberResponse>> updateMyNickname(
+            @AuthenticationPrincipal CustomUserDetails principal,
+            @PathVariable Integer fandomId,
+            @Valid @RequestBody UpdateCommunityNicknameRequest request
+    ) {
+        FandomMemberResponse updated = fandomService.updateMyNickname(fandomId, principal.getId(), request.nickname());
+        return ResponseEntity.ok(ApiResponse.ok("Community nickname updated", updated));
     }
 
     @RateLimit(limit = 15, windowSeconds = 60)

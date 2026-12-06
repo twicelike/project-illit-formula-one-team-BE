@@ -17,6 +17,7 @@ import project.illit.smedia.fandom.dto.FandomDetailResponse;
 import project.illit.smedia.fandom.dto.FandomMemberResponse;
 import project.illit.smedia.fandom.dto.FandomSummaryResponse;
 import project.illit.smedia.fandom.dto.MyCommunityResponse;
+import project.illit.smedia.fandom.dto.NicknameAvailabilityResponse;
 import project.illit.smedia.fandom.dto.UpdateFandomRequest;
 import project.illit.smedia.fandom.entity.Company;
 import project.illit.smedia.fandom.entity.FandomMember;
@@ -26,6 +27,7 @@ import project.illit.smedia.fandom.entity.OfficialFandom;
 import project.illit.smedia.fandom.repository.FandomMemberRepository;
 import project.illit.smedia.fandom.repository.OfficialFandomRepository;
 import project.illit.smedia.user.dto.ArtistProfileResponse;
+import project.illit.smedia.user.entity.ArtistProfile;
 import project.illit.smedia.user.entity.MemberProfile;
 import project.illit.smedia.user.entity.RoleName;
 import project.illit.smedia.user.entity.User;
@@ -105,9 +107,13 @@ public class FandomService {
 
         long memberCount = fandomMemberRepository.countByFandom_Id(fandomId);
         List<ArtistProfileResponse> artists = loadArtistLineup(fandomId);
-        String myRole = resolveMyRole(fandomId, currentUserId);
+        Optional<FandomMember> myMembership = currentUserId != null
+                ? fandomMemberRepository.findByFandom_IdAndUser_Id(fandomId, currentUserId)
+                : Optional.empty();
+        String myRole = myMembership.map(FandomMember::getRole).orElse(null);
+        String myNickname = myMembership.map(FandomMember::getNickname).orElse(null);
 
-        return FandomDetailResponse.from(fandom, memberCount, artists, myRole);
+        return FandomDetailResponse.from(fandom, memberCount, artists, myRole, myNickname);
     }
 
     @Transactional(readOnly = true)
@@ -191,8 +197,36 @@ public class FandomService {
         return PageResponse.from(page.map(FandomMemberResponse::from));
     }
 
+    @Transactional(readOnly = true)
+    public NicknameAvailabilityResponse checkNicknameAvailability(Integer fandomId, Integer userId, String rawNickname) {
+        OfficialFandom fandom = requireFandom(fandomId);
+        if (!FandomStatus.ACTIVE.name().equalsIgnoreCase(fandom.getStatus())) {
+            throw new ResourceNotFoundException("Fandom not found with id: " + fandomId);
+        }
+        String normalized = normalizeNicknameOrNull(rawNickname);
+        if (normalized == null || normalized.length() < 2 || normalized.length() > 30) {
+            return new NicknameAvailabilityResponse(false, normalized, "Nickname must be between 2 and 30 characters");
+        }
+        if (containsControlChars(normalized)) {
+            return new NicknameAvailabilityResponse(false, normalized, "Nickname contains invalid characters");
+        }
+        int excludeId = userId != null ? userId : -1;
+        if (fandomMemberRepository.existsByFandom_IdAndNicknameIgnoreCaseAndUser_IdNot(fandomId, normalized, excludeId)) {
+            return new NicknameAvailabilityResponse(false, normalized, "This nickname is already taken in " + fandom.getName());
+        }
+        if (matchesAnotherArtistStageName(fandomId, excludeId, normalized)) {
+            return new NicknameAvailabilityResponse(false, normalized, "Cannot use an official artist stage name in this community");
+        }
+        return new NicknameAvailabilityResponse(true, normalized, null);
+    }
+
     @Transactional
     public FandomMemberResponse joinFandom(Integer fandomId, Integer userId) {
+        return joinFandom(fandomId, userId, null);
+    }
+
+    @Transactional
+    public FandomMemberResponse joinFandom(Integer fandomId, Integer userId, String rawNickname) {
         OfficialFandom fandom = requireFandom(fandomId);
         if (!FandomStatus.ACTIVE.name().equalsIgnoreCase(fandom.getStatus())) {
             throw new BadRequestException("Cannot join a fandom that is not active");
@@ -204,15 +238,86 @@ public class FandomService {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found with id: " + userId));
 
+        String resolvedNickname = null;
+        if (rawNickname != null && !rawNickname.isBlank()) {
+            resolvedNickname = validateCommunityNickname(fandomId, userId, rawNickname);
+        }
+
         String initialRole = resolveInitialJoinRole(userId);
 
         FandomMember membership = FandomMember.builder()
                 .fandom(fandom)
                 .user(user)
                 .role(initialRole)
+                .nickname(resolvedNickname)
                 .build();
 
         return FandomMemberResponse.from(fandomMemberRepository.save(membership));
+    }
+
+    @Transactional
+    public FandomMemberResponse updateMyNickname(Integer fandomId, Integer userId, String rawNickname) {
+        OfficialFandom fandom = requireFandom(fandomId);
+        if (!FandomStatus.ACTIVE.name().equalsIgnoreCase(fandom.getStatus())) {
+            throw new BadRequestException("Cannot update nickname in an inactive fandom");
+        }
+        FandomMember membership = fandomMemberRepository.findByFandom_IdAndUser_Id(fandomId, userId)
+                .orElseThrow(() -> new ForbiddenException("You must join this fandom before setting a community nickname"));
+
+        String validated = validateCommunityNickname(fandomId, userId, rawNickname);
+        membership.setNickname(validated);
+        return FandomMemberResponse.from(fandomMemberRepository.save(membership));
+    }
+
+    private String validateCommunityNickname(Integer fandomId, Integer userId, String rawNickname) {
+        String normalized = normalizeNicknameOrNull(rawNickname);
+        if (normalized == null || normalized.length() < 2 || normalized.length() > 30) {
+            throw new BadRequestException("Community nickname must be between 2 and 30 characters");
+        }
+        if (containsControlChars(normalized)) {
+            throw new BadRequestException("Community nickname contains invalid characters");
+        }
+        int excludeId = userId != null ? userId : -1;
+        if (fandomMemberRepository.existsByFandom_IdAndNicknameIgnoreCaseAndUser_IdNot(fandomId, normalized, excludeId)) {
+            throw new ConflictException("This nickname is already taken in this community");
+        }
+        if (matchesAnotherArtistStageName(fandomId, excludeId, normalized)) {
+            throw new BadRequestException("Cannot use an official artist stage name as your community nickname");
+        }
+        return normalized;
+    }
+
+    private boolean matchesAnotherArtistStageName(Integer fandomId, int excludeUserId, String candidate) {
+        List<Integer> artistUserIds = fandomMemberRepository.findArtistUserIdsByFandomId(fandomId);
+        if (artistUserIds == null || artistUserIds.isEmpty()) {
+            return false;
+        }
+        for (ArtistProfile ap : artistProfileRepository.findWithDetailsByUserIdInOrderByStageNameAsc(artistUserIds)) {
+            if (ap.getUserId() != null && ap.getUserId().equals(excludeUserId)) {
+                continue;
+            }
+            if (ap.getStageName() != null && ap.getStageName().trim().equalsIgnoreCase(candidate)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private String normalizeNicknameOrNull(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String collapsed = raw.trim().replaceAll("\\s+", " ");
+        return collapsed.isEmpty() ? null : collapsed;
+    }
+
+    private boolean containsControlChars(String value) {
+        for (int i = 0; i < value.length(); i++) {
+            if (Character.isISOControl(value.charAt(i))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @Transactional
@@ -465,15 +570,17 @@ public class FandomService {
 
         Map<Integer, Long> memberCounts = loadMemberCounts(fandomIds);
         Map<Integer, Long> artistCounts = loadArtistCounts(fandomIds);
-        Map<Integer, String> userRoleByFandom = loadUserRoles(currentUserId, fandomIds);
+        Map<Integer, FandomMember> membershipsByFandom = loadUserMemberships(currentUserId, fandomIds);
 
         Page<FandomSummaryResponse> mapped = page.map(fandom -> {
             Integer fid = fandom.getId();
+            FandomMember fm = membershipsByFandom.get(fid);
             return FandomSummaryResponse.from(
                     fandom,
                     memberCounts.getOrDefault(fid, 0L),
                     artistCounts.getOrDefault(fid, 0L),
-                    userRoleByFandom.get(fid)
+                    fm != null ? fm.getRole() : null,
+                    fm != null ? fm.getNickname() : null
             );
         });
         return PageResponse.from(mapped);
@@ -528,13 +635,13 @@ public class FandomService {
         return counts;
     }
 
-    private Map<Integer, String> loadUserRoles(Integer currentUserId, List<Integer> fandomIds) {
+    private Map<Integer, FandomMember> loadUserMemberships(Integer currentUserId, List<Integer> fandomIds) {
         if (currentUserId == null || fandomIds.isEmpty()) {
             return Collections.emptyMap();
         }
-        Map<Integer, String> map = new HashMap<>();
+        Map<Integer, FandomMember> map = new HashMap<>();
         for (FandomMember member : fandomMemberRepository.findByUserIdAndFandomIdIn(currentUserId, fandomIds)) {
-            map.put(member.getFandom().getId(), member.getRole());
+            map.put(member.getFandom().getId(), member);
         }
         return map;
     }

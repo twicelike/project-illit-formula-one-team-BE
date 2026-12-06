@@ -106,6 +106,8 @@ public class SecurityConfig {
                                 "/api/v1/livestreams/*/messages",
                                 "/api/v1/livestreams/*/events",
                                 "/api/v1/notifications/stream",
+                                "/api/v1/dm/artists",
+                                "/api/v1/dm/stream",
                                 "/api/v1/search",
                                 "/api/v1/search/**"
                         ).permitAll()

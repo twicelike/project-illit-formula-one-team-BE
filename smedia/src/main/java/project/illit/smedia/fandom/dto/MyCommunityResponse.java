@@ -14,6 +14,7 @@ public record MyCommunityResponse(
         long memberCount,
         long artistCount,
         String myRole,
+        String myNickname,
         LocalDateTime joinedAt
 ) {
     public static MyCommunityResponse from(
@@ -31,6 +32,7 @@ public record MyCommunityResponse(
                 memberCount,
                 artistCount,
                 membership.getRole(),
+                membership.getNickname(),
                 membership.getJoinedAt()
         );
     }

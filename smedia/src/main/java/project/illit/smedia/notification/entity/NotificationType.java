@@ -10,5 +10,7 @@ public enum NotificationType {
     ARTIST_POST,
     ARTIST_LIVE,
     EVENT_STATUS,
+    DM_MESSAGE,
+    DM_LIKED,
     SYSTEM
 }

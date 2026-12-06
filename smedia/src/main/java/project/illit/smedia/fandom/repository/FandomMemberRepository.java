@@ -16,6 +16,10 @@ public interface FandomMemberRepository extends JpaRepository<FandomMember, Long
 
     boolean existsByFandom_IdAndUser_Id(Integer fandomId, Integer userId);
 
+    boolean existsByFandom_IdAndNicknameIgnoreCase(Integer fandomId, String nickname);
+
+    boolean existsByFandom_IdAndNicknameIgnoreCaseAndUser_IdNot(Integer fandomId, String nickname, Integer userId);
+
     Optional<FandomMember> findByFandom_IdAndUser_Id(Integer fandomId, Integer userId);
 
     long countByFandom_Id(Integer fandomId);
@@ -77,4 +81,32 @@ public interface FandomMemberRepository extends JpaRepository<FandomMember, Long
 
     @EntityGraph(attributePaths = {"user", "user.role"})
     Page<FandomMember> findByFandom_IdAndRoleIgnoreCase(Integer fandomId, String role, Pageable pageable);
+
+    @Query("""
+            SELECT fm
+            FROM FandomMember fm
+            WHERE fm.fandom.id IN :fandomIds AND fm.user.id IN :userIds
+            """)
+    List<FandomMember> findByFandomIdInAndUserIdIn(
+            @Param("fandomIds") Collection<Integer> fandomIds,
+            @Param("userIds") Collection<Integer> userIds
+    );
+
+    @Query("""
+            SELECT fm
+            FROM FandomMember fm
+            JOIN FETCH fm.fandom
+            WHERE fm.user.id = :userId AND UPPER(fm.role) = 'ARTIST'
+            ORDER BY fm.joinedAt ASC
+            """)
+    List<FandomMember> findArtistMembershipsByUserId(@Param("userId") Integer userId);
+
+    @Query("""
+            SELECT fm
+            FROM FandomMember fm
+            JOIN FETCH fm.fandom
+            WHERE UPPER(fm.role) = 'ARTIST'
+            ORDER BY fm.joinedAt ASC
+            """)
+    List<FandomMember> findAllArtistMemberships();
 }

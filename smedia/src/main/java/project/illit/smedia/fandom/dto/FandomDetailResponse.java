@@ -17,6 +17,7 @@ public record FandomDetailResponse(
         long artistCount,
         boolean joined,
         String myRole,
+        String myNickname,
         List<ArtistProfileResponse> artists,
         List<String> availableTabs
 ) {
@@ -35,6 +36,16 @@ public record FandomDetailResponse(
             List<ArtistProfileResponse> artists,
             String myRole
     ) {
+        return from(fandom, memberCount, artists, myRole, null);
+    }
+
+    public static FandomDetailResponse from(
+            OfficialFandom fandom,
+            long memberCount,
+            List<ArtistProfileResponse> artists,
+            String myRole,
+            String myNickname
+    ) {
         return new FandomDetailResponse(
                 fandom.getId(),
                 fandom.getName(),
@@ -46,6 +57,7 @@ public record FandomDetailResponse(
                 artists.size(),
                 myRole != null,
                 myRole,
+                myNickname,
                 artists,
                 DEFAULT_TABS
         );

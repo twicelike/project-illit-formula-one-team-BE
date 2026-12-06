@@ -134,16 +134,19 @@ public class CommentService {
 
         Map<Integer, ArtistProfile> artistProfiles = loadArtistProfilesForComments(allVisibleComments);
         Set<Integer> reactedCommentIds = loadReactedCommentIds(currentUserId, allVisibleComments);
+        Integer postFandomId = post.getFandom() != null ? post.getFandom().getId() : null;
+        Map<Integer, String> communityNicknames = loadCommunityNicknamesForComments(postFandomId, allVisibleComments);
 
         List<CommentResponse> items = new ArrayList<>(topComments.size());
         for (Comment top : topComments) {
             List<CommentResponse> previewDtos = previewRepliesByParent.getOrDefault(top.getId(), List.of()).stream()
-                    .map(reply -> toResponse(reply, artistProfiles, reactedCommentIds, false, null))
+                    .map(reply -> toResponse(reply, artistProfiles, communityNicknames, reactedCommentIds, false, null))
                     .toList();
 
             items.add(toResponse(
                     top,
                     artistProfiles,
+                    communityNicknames,
                     reactedCommentIds,
                     parentsWithArtistReply.contains(top.getId()),
                     previewDtos
@@ -180,9 +183,11 @@ public class CommentService {
 
         Map<Integer, ArtistProfile> artistProfiles = loadArtistProfilesForComments(replies);
         Set<Integer> reactedCommentIds = loadReactedCommentIds(currentUserId, replies);
+        Integer postFandomId = parent.getPost().getFandom() != null ? parent.getPost().getFandom().getId() : null;
+        Map<Integer, String> communityNicknames = loadCommunityNicknamesForComments(postFandomId, replies);
 
         List<CommentResponse> items = replies.stream()
-                .map(reply -> toResponse(reply, artistProfiles, reactedCommentIds, false, null))
+                .map(reply -> toResponse(reply, artistProfiles, communityNicknames, reactedCommentIds, false, null))
                 .toList();
 
         return PageResponse.<CommentResponse>builder()
@@ -297,9 +302,13 @@ public class CommentService {
             }
         }
 
+        String communityNickname = fandomMemberRepository.findByFandom_IdAndUser_Id(fandomId, userId)
+                .map(FandomMember::getNickname)
+                .orElse(null);
+
         return CommentResponse.from(
                 saved,
-                PostAuthorResponse.from(author, artistProfile),
+                PostAuthorResponse.from(author, artistProfile, communityNickname),
                 false,
                 false,
                 parentComment == null ? List.of() : null
@@ -322,7 +331,11 @@ public class CommentService {
 
         Map<Integer, ArtistProfile> artistProfiles = loadArtistProfilesForComments(List.of(saved));
         Set<Integer> reactedIds = loadReactedCommentIds(userId, List.of(saved));
-        return toResponse(saved, artistProfiles, reactedIds, false, null);
+        Integer postFandomId = saved.getPost() != null && saved.getPost().getFandom() != null
+                ? saved.getPost().getFandom().getId()
+                : null;
+        Map<Integer, String> communityNicknames = loadCommunityNicknamesForComments(postFandomId, List.of(saved));
+        return toResponse(saved, artistProfiles, communityNicknames, reactedIds, false, null);
     }
 
     @Transactional
@@ -371,19 +384,43 @@ public class CommentService {
     private CommentResponse toResponse(
             Comment comment,
             Map<Integer, ArtistProfile> artistProfiles,
+            Map<Integer, String> communityNicknames,
             Set<Integer> reactedCommentIds,
             boolean artistReplied,
             List<CommentResponse> previewReplies
     ) {
         User author = comment.getUser();
         ArtistProfile artistProfile = author != null ? artistProfiles.get(author.getId()) : null;
+        String communityNickname = author != null ? communityNicknames.get(author.getId()) : null;
         return CommentResponse.from(
                 comment,
-                PostAuthorResponse.from(author, artistProfile),
+                PostAuthorResponse.from(author, artistProfile, communityNickname),
                 reactedCommentIds.contains(comment.getId()),
                 artistReplied,
                 previewReplies
         );
+    }
+
+    private Map<Integer, String> loadCommunityNicknamesForComments(Integer fandomId, List<Comment> comments) {
+        if (fandomId == null || comments == null || comments.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        Set<Integer> userIds = new HashSet<>();
+        for (Comment c : comments) {
+            if (c.getUser() != null && !isArtistUser(c.getUser())) {
+                userIds.add(c.getUser().getId());
+            }
+        }
+        if (userIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        Map<Integer, String> map = new HashMap<>();
+        for (FandomMember fm : fandomMemberRepository.findByFandomIdInAndUserIdIn(List.of(fandomId), userIds)) {
+            if (fm.getUser() != null && fm.getNickname() != null && !fm.getNickname().isBlank()) {
+                map.put(fm.getUser().getId(), fm.getNickname());
+            }
+        }
+        return map;
     }
 
     private Map<Integer, ArtistProfile> loadArtistProfilesForComments(List<Comment> comments) {

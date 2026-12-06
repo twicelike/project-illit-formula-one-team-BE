@@ -14,13 +14,24 @@ public record FandomSummaryResponse(
         long memberCount,
         long artistCount,
         boolean joined,
-        String myRole
+        String myRole,
+        String myNickname
 ) {
     public static FandomSummaryResponse from(
             OfficialFandom fandom,
             long memberCount,
             long artistCount,
             String myRole
+    ) {
+        return from(fandom, memberCount, artistCount, myRole, null);
+    }
+
+    public static FandomSummaryResponse from(
+            OfficialFandom fandom,
+            long memberCount,
+            long artistCount,
+            String myRole,
+            String myNickname
     ) {
         return new FandomSummaryResponse(
                 fandom.getId(),
@@ -32,7 +43,8 @@ public record FandomSummaryResponse(
                 memberCount,
                 artistCount,
                 myRole != null,
-                myRole
+                myRole,
+                myNickname
         );
     }
 }

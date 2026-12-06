@@ -51,6 +51,9 @@ public class FandomMember {
     @Column(length = 50)
     private String role = FandomMemberRole.MEMBER.name();
 
+    @Column(name = "nickname", length = 60)
+    private String nickname;
+
     @Column(name = "joined_at", updatable = false)
     private LocalDateTime joinedAt;
 

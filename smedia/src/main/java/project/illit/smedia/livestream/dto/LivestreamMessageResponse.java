@@ -18,14 +18,21 @@ public record LivestreamMessageResponse(
         LocalDateTime createdAt
 ) {
     public static LivestreamMessageResponse from(LivestreamMessage msg) {
+        return from(msg, null);
+    }
+
+    public static LivestreamMessageResponse from(LivestreamMessage msg, String communityNickname) {
         User u = msg.getUser();
         String roleName = (u != null && u.getRole() != null) ? u.getRole().getName() : "FAN";
         boolean isArt = Boolean.TRUE.equals(msg.getIsArtist()) || "ARTIST".equalsIgnoreCase(roleName);
+        String displayName = (!isArt && communityNickname != null && !communityNickname.isBlank())
+                ? communityNickname
+                : (u != null ? u.getName() : "Weverse Fan");
         return new LivestreamMessageResponse(
                 msg.getId(),
                 msg.getLivestream() != null ? msg.getLivestream().getId() : null,
                 u != null ? u.getId() : null,
-                u != null ? u.getName() : "Weverse Fan",
+                displayName,
                 u != null ? u.getAvatar() : null,
                 roleName,
                 isArt,

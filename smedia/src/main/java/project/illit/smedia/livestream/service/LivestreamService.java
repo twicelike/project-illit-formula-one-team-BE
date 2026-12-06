@@ -272,15 +272,36 @@ public class LivestreamService {
 
     @Transactional(readOnly = true)
     public List<LivestreamMessageResponse> listMessages(Integer liveId, Integer viewerUserId, boolean isAdmin, int limit) {
-        requireAccessibleLivestream(liveId, viewerUserId, isAdmin);
+        Livestream live = requireAccessibleLivestream(liveId, viewerUserId, isAdmin);
         int bounded = Math.max(1, Math.min(limit, 120));
         List<LivestreamMessage> latestFirst = messageRepo.findRecentByLivestreamId(
                 liveId, PageRequest.of(0, bounded)
         );
         List<LivestreamMessage> chronological = new ArrayList<>(latestFirst);
         Collections.reverse(chronological);
+
+        Map<Integer, String> nicknames = new java.util.HashMap<>();
+        if (live.getFandom() != null && !chronological.isEmpty()) {
+            Set<Integer> userIds = new java.util.HashSet<>();
+            for (LivestreamMessage m : chronological) {
+                if (m.getUser() != null && !Boolean.TRUE.equals(m.getIsArtist())) {
+                    userIds.add(m.getUser().getId());
+                }
+            }
+            if (!userIds.isEmpty()) {
+                for (FandomMember fm : fandomMemberRepo.findByFandomIdInAndUserIdIn(List.of(live.getFandom().getId()), userIds)) {
+                    if (fm.getUser() != null && fm.getNickname() != null && !fm.getNickname().isBlank()) {
+                        nicknames.put(fm.getUser().getId(), fm.getNickname());
+                    }
+                }
+            }
+        }
+
         return chronological.stream()
-                .map(LivestreamMessageResponse::from)
+                .map(msg -> LivestreamMessageResponse.from(
+                        msg,
+                        msg.getUser() != null ? nicknames.get(msg.getUser().getId()) : null
+                ))
                 .toList();
     }
 
@@ -353,7 +374,12 @@ public class LivestreamService {
                 .isPinned(shouldPin)
                 .build());
 
-        LivestreamMessageResponse dto = LivestreamMessageResponse.from(saved);
+        String communityNickname = (!isCommunityArtist && live.getFandom() != null)
+                ? fandomMemberRepo.findByFandom_IdAndUser_Id(live.getFandom().getId(), userId)
+                        .map(FandomMember::getNickname)
+                        .orElse(null)
+                : null;
+        LivestreamMessageResponse dto = LivestreamMessageResponse.from(saved, communityNickname);
         realtimeHub.broadcast(liveId, "CHAT_MESSAGE", dto);
         if (shouldPin) {
             realtimeHub.broadcast(liveId, "MESSAGE_PINNED", dto);

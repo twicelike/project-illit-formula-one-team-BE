@@ -15,16 +15,23 @@ public record PostAuthorResponse(
         boolean verified
 ) {
     public static PostAuthorResponse from(User user, ArtistProfile artistProfile) {
+        return from(user, artistProfile, null);
+    }
+
+    public static PostAuthorResponse from(User user, ArtistProfile artistProfile, String communityNickname) {
         String roleName = user.getRole() != null ? user.getRole().getName().toUpperCase() : RoleName.FAN.name();
         boolean isArtist = RoleName.ARTIST.name().equals(roleName);
         String resolvedStageName = artistProfile != null ? artistProfile.getStageName() : null;
+        String resolvedName = (!isArtist && communityNickname != null && !communityNickname.isBlank())
+                ? communityNickname
+                : user.getName();
         String resolvedAvatar = (artistProfile != null && artistProfile.getAvatar() != null && !artistProfile.getAvatar().isBlank())
                 ? artistProfile.getAvatar()
                 : user.getAvatar();
 
         return new PostAuthorResponse(
                 user.getId(),
-                user.getName(),
+                resolvedName,
                 resolvedStageName,
                 resolvedAvatar,
                 roleName,

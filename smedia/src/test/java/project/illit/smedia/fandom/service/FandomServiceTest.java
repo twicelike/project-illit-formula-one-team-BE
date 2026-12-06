@@ -18,6 +18,7 @@ import project.illit.smedia.fandom.dto.CreateFandomRequest;
 import project.illit.smedia.fandom.dto.FandomDetailResponse;
 import project.illit.smedia.fandom.dto.FandomMemberResponse;
 import project.illit.smedia.fandom.dto.FandomSummaryResponse;
+import project.illit.smedia.fandom.dto.NicknameAvailabilityResponse;
 import project.illit.smedia.fandom.entity.Company;
 import project.illit.smedia.fandom.entity.FandomMember;
 import project.illit.smedia.fandom.entity.OfficialFandom;
@@ -226,5 +227,57 @@ class FandomServiceTest {
                 .thenReturn(new PageImpl<>(List.of(regularMember), pageable, 1));
         PageResponse<FandomMemberResponse> adminView = fandomService.listFandomMembers(1, null, 1, true, pageable);
         assertThat(adminView.getItems()).hasSize(1);
+    }
+
+    @Test
+    void communityNickname_isIndependentPerFandomAndRejectsArtistImpersonation() {
+        OfficialFandom newJeans = OfficialFandom.builder().id(2).company(belift).name("NewJeans").status("ACTIVE").build();
+        User fan = User.builder().id(5).name("Minh").role(Role.builder().id(3).name("FAN").build()).build();
+        ArtistProfile yunahProfile = ArtistProfile.builder().userId(2).stageName("YUNAH").build();
+
+        when(fandomRepository.findWithCompanyById(1)).thenReturn(Optional.of(illitFandom));
+        when(fandomRepository.findWithCompanyById(2)).thenReturn(Optional.of(newJeans));
+        when(userRepository.findById(5)).thenReturn(Optional.of(fan));
+        when(memberProfileRepository.findById(5)).thenReturn(Optional.of(MemberProfile.builder().user(fan).membershipTier("STANDARD").build()));
+        when(fandomMemberRepository.existsByFandom_IdAndUser_Id(1, 5)).thenReturn(false);
+        when(fandomMemberRepository.existsByFandom_IdAndUser_Id(2, 5)).thenReturn(false);
+        when(fandomMemberRepository.existsByFandom_IdAndNicknameIgnoreCaseAndUser_IdNot(1, "GLLIT", 5)).thenReturn(false);
+        when(fandomMemberRepository.existsByFandom_IdAndNicknameIgnoreCaseAndUser_IdNot(2, "NewJ", 5)).thenReturn(false);
+        when(fandomMemberRepository.existsByFandom_IdAndNicknameIgnoreCaseAndUser_IdNot(1, "YUNAH", 5)).thenReturn(false);
+        when(fandomMemberRepository.findArtistUserIdsByFandomId(1)).thenReturn(List.of(2));
+        when(fandomMemberRepository.findArtistUserIdsByFandomId(2)).thenReturn(List.of());
+        when(artistProfileRepository.findWithDetailsByUserIdInOrderByStageNameAsc(List.of(2))).thenReturn(List.of(yunahProfile));
+        when(fandomMemberRepository.save(any(FandomMember.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        FandomMemberResponse joinedIllit = fandomService.joinFandom(1, 5, "GLLIT");
+        FandomMemberResponse joinedNj = fandomService.joinFandom(2, 5, "NewJ");
+
+        assertThat(joinedIllit.nickname()).isEqualTo("GLLIT");
+        assertThat(joinedNj.nickname()).isEqualTo("NewJ");
+
+        NicknameAvailabilityResponse artistConflict = fandomService.checkNicknameAvailability(1, 5, "YUNAH");
+        assertThat(artistConflict.available()).isFalse();
+
+        assertThatThrownBy(() -> fandomService.joinFandom(1, 5, "YUNAH"))
+                .isInstanceOf(BadRequestException.class);
+    }
+
+    @Test
+    void updateMyNickname_updatesExistingMembershipAndBlocksDuplicates() {
+        User fan = User.builder().id(5).name("Minh").role(Role.builder().id(3).name("FAN").build()).build();
+        FandomMember existing = FandomMember.builder().id(10L).fandom(illitFandom).user(fan).role("MEMBER").nickname("GLLIT").build();
+
+        when(fandomRepository.findWithCompanyById(1)).thenReturn(Optional.of(illitFandom));
+        when(fandomMemberRepository.findByFandom_IdAndUser_Id(1, 5)).thenReturn(Optional.of(existing));
+        when(fandomMemberRepository.existsByFandom_IdAndNicknameIgnoreCaseAndUser_IdNot(1, "TakenName", 5)).thenReturn(true);
+        when(fandomMemberRepository.existsByFandom_IdAndNicknameIgnoreCaseAndUser_IdNot(1, "GLLIT_VN", 5)).thenReturn(false);
+        when(fandomMemberRepository.findArtistUserIdsByFandomId(1)).thenReturn(List.of());
+        when(fandomMemberRepository.save(any(FandomMember.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        assertThatThrownBy(() -> fandomService.updateMyNickname(1, 5, "TakenName"))
+                .isInstanceOf(ConflictException.class);
+
+        FandomMemberResponse updated = fandomService.updateMyNickname(1, 5, "GLLIT_VN");
+        assertThat(updated.nickname()).isEqualTo("GLLIT_VN");
     }
 }

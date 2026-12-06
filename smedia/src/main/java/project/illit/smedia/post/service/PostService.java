@@ -267,7 +267,11 @@ public class PostService {
 
         return PostResponse.from(
                 savedPost,
-                PostAuthorResponse.from(author, authorArtistProfile),
+                PostAuthorResponse.from(
+                        author,
+                        authorArtistProfile,
+                        membershipOpt.map(FandomMember::getNickname).orElse(null)
+                ),
                 savedMedia.stream().map(MediaResponse::from).toList(),
                 false,
                 ArtistInteractionSummary.of(List.of(), List.of())
@@ -449,8 +453,9 @@ public class PostService {
 
         Map<Integer, ArtistProfile> artistProfilesByUserId = loadArtistProfiles(artistUserIdsToLoad);
 
-        // 4. Batch-load current user's reactions
+        // 4. Batch-load current user's reactions and per-community nicknames
         Set<Integer> reactedPostIds = loadUserReactedPostIds(currentUserId, postIds);
+        Map<String, String> communityNicknames = loadCommunityNicknames(posts);
 
         // 5. Assemble responses
         List<PostResponse> results = new ArrayList<>(posts.size());
@@ -458,6 +463,10 @@ public class PostService {
             Integer pid = post.getId();
             User author = post.getUser();
             ArtistProfile authorProfile = author != null ? artistProfilesByUserId.get(author.getId()) : null;
+            String nicknameKey = (post.getFandom() != null && author != null)
+                    ? post.getFandom().getId() + ":" + author.getId()
+                    : null;
+            String communityNickname = nicknameKey != null ? communityNicknames.get(nicknameKey) : null;
 
             List<ArtistBadgeActor> repliedArtists = resolveBadgeActors(
                     artistCommenterIdsByPost.getOrDefault(pid, List.of()),
@@ -470,7 +479,7 @@ public class PostService {
 
             results.add(PostResponse.from(
                     post,
-                    PostAuthorResponse.from(author, authorProfile),
+                    PostAuthorResponse.from(author, authorProfile, communityNickname),
                     mediaByPostId.getOrDefault(pid, List.of()),
                     reactedPostIds.contains(pid),
                     ArtistInteractionSummary.of(repliedArtists, likedArtists)
@@ -478,6 +487,27 @@ public class PostService {
         }
 
         return results;
+    }
+
+    private Map<String, String> loadCommunityNicknames(List<Post> posts) {
+        Set<Integer> fandomIds = new HashSet<>();
+        Set<Integer> userIds = new HashSet<>();
+        for (Post post : posts) {
+            if (post.getFandom() != null && post.getUser() != null) {
+                fandomIds.add(post.getFandom().getId());
+                userIds.add(post.getUser().getId());
+            }
+        }
+        if (fandomIds.isEmpty() || userIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        Map<String, String> map = new HashMap<>();
+        for (FandomMember fm : fandomMemberRepository.findByFandomIdInAndUserIdIn(fandomIds, userIds)) {
+            if (fm.getFandom() != null && fm.getUser() != null && fm.getNickname() != null && !fm.getNickname().isBlank()) {
+                map.put(fm.getFandom().getId() + ":" + fm.getUser().getId(), fm.getNickname());
+            }
+        }
+        return map;
     }
 
     private Map<Integer, List<MediaResponse>> loadActiveMediaGrouped(List<Integer> postIds) {
