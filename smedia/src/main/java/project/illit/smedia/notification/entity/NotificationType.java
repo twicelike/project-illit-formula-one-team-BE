@@ -12,5 +12,7 @@ public enum NotificationType {
     EVENT_STATUS,
     DM_MESSAGE,
     DM_LIKED,
+    ORDER_STATUS,
+    WALLET_ACTIVITY,
     SYSTEM
 }

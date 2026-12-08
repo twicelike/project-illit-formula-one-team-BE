@@ -40,6 +40,9 @@ public class MediaController {
         if ("banners".equals(normalizedFolder) && !isAdmin) {
             throw new ForbiddenException("Only administrators can upload community banners");
         }
+        if (("shop".equals(normalizedFolder) || "products".equals(normalizedFolder)) && !isAdmin) {
+            throw new ForbiddenException("Only administrators can upload shop product media");
+        }
         if ("livestreams".equals(normalizedFolder) && !isAdmin && !isArtist) {
             throw new ForbiddenException("Only official artists or administrators can upload livestream media");
         }

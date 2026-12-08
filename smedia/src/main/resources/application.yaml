@@ -28,3 +28,9 @@ app:
       url: ${SUPABASE_URL:}
       service-role-key: ${SUPABASE_SERVICE_ROLE_KEY:}
       bucket: ${SUPABASE_STORAGE_BUCKET:smedia-media}
+  shop:
+    jelly-rate-cents: ${SHOP_JELLY_RATE_CENTS:25}
+    free-shipping-threshold-cents: ${SHOP_FREE_SHIPPING_THRESHOLD_CENTS:8000}
+    default-shipping-fee-cents: ${SHOP_DEFAULT_SHIPPING_FEE_CENTS:500}
+    order-expiration-minutes: ${SHOP_ORDER_EXPIRATION_MINUTES:15}
+    auto-complete-days: ${SHOP_AUTO_COMPLETE_DAYS:7}

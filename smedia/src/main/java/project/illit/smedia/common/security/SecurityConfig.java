@@ -109,7 +109,12 @@ public class SecurityConfig {
                                 "/api/v1/dm/artists",
                                 "/api/v1/dm/stream",
                                 "/api/v1/search",
-                                "/api/v1/search/**"
+                                "/api/v1/search/**",
+                                "/api/v1/shop/categories",
+                                "/api/v1/shop/products",
+                                "/api/v1/shop/products/*",
+                                "/api/v1/shop/products/*/reviews",
+                                "/api/v1/shop/vouchers/public"
                         ).permitAll()
                         .requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
                         .anyRequest().authenticated()
@@ -145,7 +150,7 @@ public class SecurityConfig {
                 .toList();
         configuration.setAllowedOrigins(origins);
         configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
-        configuration.setAllowedHeaders(List.of("Authorization", "Content-Type", "Accept", "X-Requested-With"));
+        configuration.setAllowedHeaders(List.of("Authorization", "Content-Type", "Accept", "X-Requested-With", "Idempotency-Key"));
         configuration.setAllowCredentials(true);
 
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
