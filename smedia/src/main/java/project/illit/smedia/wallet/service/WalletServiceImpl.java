@@ -145,6 +145,75 @@ public class WalletServiceImpl implements WalletService {
     }
 
     @Override
+    @Transactional
+    public TopupResponse creditFromStripeTopup(
+            Integer userId,
+            String packId,
+            String sessionId,
+            String paymentIntentId
+    ) {
+        String packKey = packId != null ? packId.trim().toLowerCase(Locale.ROOT) : "";
+        JellyPackResponse pack = PACK_BY_ID.get(packKey);
+        if (pack == null) {
+            throw new BadRequestException("Unknown Jelly pack: " + packId);
+        }
+        if (sessionId == null || sessionId.isBlank()) {
+            throw new BadRequestException("Stripe sessionId is required");
+        }
+        String externalId = sessionId.trim();
+
+        Optional<WalletTransaction> existingOpt = transactionRepository
+                .findByGatewayNameAndExternalTransactionId("STRIPE", externalId);
+        if (existingOpt.isPresent()) {
+            WalletTransaction existing = existingOpt.get();
+            if (existing.getUser() == null || !userId.equals(existing.getUser().getId())) {
+                throw new ConflictException("Stripe session is already recorded for another user");
+            }
+            Wallet wallet = walletRepository.findByUser_Id(userId)
+                    .orElseGet(() -> createWalletSafely(userId));
+            return new TopupResponse(
+                    WalletResponse.from(wallet, effectiveJellyRateCents()),
+                    TransactionResponse.from(existing)
+            );
+        }
+
+        Wallet wallet = lockOrCreateWallet(userId);
+        int currentBalance = wallet.getBalance() != null ? wallet.getBalance() : 0;
+        int nextBalance = Math.addExact(currentBalance, pack.totalJelly());
+        wallet.setBalance(nextBalance);
+        Wallet savedWallet = walletRepository.save(wallet);
+
+        String content = "Stripe Top-up " + pack.name() + " (+" + pack.totalJelly() + " J)"
+                + (paymentIntentId != null && !paymentIntentId.isBlank() ? " [" + paymentIntentId + "]" : "");
+
+        WalletTransaction savedTxn = saveTransactionHandlingDuplicate(WalletTransaction.builder()
+                .wallet(savedWallet)
+                .user(savedWallet.getUser())
+                .gatewayName("STRIPE")
+                .externalTransactionId(externalId)
+                .paymentContent(content)
+                .type(TransactionType.TOPUP.name())
+                .amount(pack.totalJelly())
+                .balanceAfter(nextBalance)
+                .status(TransactionStatus.COMPLETED.name())
+                .referenceType(TransactionReferenceType.WALLET_TOPUP.name())
+                .referenceId(null)
+                .build());
+
+        notifyWalletActivity(
+                userId,
+                savedWallet.getId(),
+                "Stripe Jelly Top-Up Successful",
+                "Added " + pack.totalJelly() + " J via Stripe. Current balance: " + nextBalance + " J."
+        );
+
+        return new TopupResponse(
+                WalletResponse.from(savedWallet, effectiveJellyRateCents()),
+                TransactionResponse.from(savedTxn)
+        );
+    }
+
+    @Override
     @Transactional(readOnly = true)
     public PageResponse<TransactionResponse> getMyTransactions(Integer userId, String type, Pageable pageable) {
         Page<WalletTransaction> page;

@@ -15,6 +15,7 @@ import project.illit.smedia.common.exception.ResourceNotFoundException;
 import project.illit.smedia.fandom.repository.FandomMemberRepository;
 import project.illit.smedia.notification.entity.NotificationType;
 import project.illit.smedia.notification.service.NotificationService;
+import project.illit.smedia.payment.service.StripeRefundExecutor;
 import project.illit.smedia.shop.config.ShopProperties;
 import project.illit.smedia.shop.dto.AddCartItemRequest;
 import project.illit.smedia.shop.dto.CancelOrderRequest;
@@ -86,10 +87,16 @@ public class OrderService {
     private final WalletService walletService;
     private final ShopProperties shopProperties;
     private NotificationService notificationService;
+    private StripeRefundExecutor stripeRefundExecutor;
 
     @Autowired(required = false)
     public void setNotificationService(NotificationService notificationService) {
         this.notificationService = notificationService;
+    }
+
+    @Autowired(required = false)
+    public void setStripeRefundExecutor(StripeRefundExecutor stripeRefundExecutor) {
+        this.stripeRefundExecutor = stripeRefundExecutor;
     }
 
     @Transactional
@@ -348,6 +355,9 @@ public class OrderService {
         if (method == PaymentMethod.COD) {
             throw new BadRequestException("Cannot pay an online pending order with COD");
         }
+        if (method == PaymentMethod.STRIPE) {
+            throw new BadRequestException("Stripe payments must be completed via /api/v1/payments/stripe checkout session");
+        }
 
         if (method == PaymentMethod.WALLET_JELLY) {
             int requiredJelly = walletService.calculateRequiredJelly(order.getTotalAmount());
@@ -378,6 +388,70 @@ public class OrderService {
         );
 
         return toOrderResponse(saved);
+    }
+
+    /**
+     * Marks a Stripe order as PAID from verified Webhook or Checkout Session sync.
+     * If the order was already auto-cancelled by timeout, refunds the paid amount as Jelly to prevent fund loss.
+     */
+    @Transactional
+    public ShopOrder markOrderPaidFromStripe(Long orderId, String sessionId, String paymentIntentId) {
+        ShopOrder order = orderRepository.findByIdForUpdate(orderId)
+                .orElseThrow(() -> new ResourceNotFoundException("Order not found: " + orderId));
+
+        if (PaymentStatus.PAID.name().equalsIgnoreCase(order.getPaymentStatus())) {
+            if (paymentIntentId != null && !paymentIntentId.isBlank() && order.getStripePaymentIntentId() == null) {
+                order.setStripePaymentIntentId(paymentIntentId);
+                return orderRepository.save(order);
+            }
+            return order;
+        }
+
+        LocalDateTime now = LocalDateTime.now();
+        if (OrderStatus.CANCELLED.name().equalsIgnoreCase(order.getStatus())
+                || OrderStatus.REFUNDED.name().equalsIgnoreCase(order.getStatus())) {
+            int fallbackJelly = walletService.calculateRequiredJelly(order.getTotalAmount() != null ? order.getTotalAmount() : 0);
+            if (fallbackJelly > 0 && order.getUser() != null) {
+                walletService.creditRefund(
+                        order.getUser().getId(),
+                        fallbackJelly,
+                        order.getId(),
+                        order.getOrderCode(),
+                        "Auto-refund as Jelly for late Stripe payment on cancelled order " + order.getOrderCode()
+                );
+            }
+            if (sessionId != null && !sessionId.isBlank()) {
+                order.setStripeCheckoutSessionId(sessionId);
+            }
+            if (paymentIntentId != null && !paymentIntentId.isBlank()) {
+                order.setStripePaymentIntentId(paymentIntentId);
+            }
+            order.setPaymentStatus(PaymentStatus.REFUNDED.name());
+            return orderRepository.save(order);
+        }
+
+        order.setPaymentMethod(PaymentMethod.STRIPE.name());
+        order.setPaymentStatus(PaymentStatus.PAID.name());
+        order.setStatus(OrderStatus.PAID.name());
+        if (sessionId != null && !sessionId.isBlank()) {
+            order.setStripeCheckoutSessionId(sessionId);
+        }
+        if (paymentIntentId != null && !paymentIntentId.isBlank()) {
+            order.setStripePaymentIntentId(paymentIntentId);
+        }
+        order.setPaidAt(now);
+        order.setExpiresAt(null);
+        ShopOrder saved = orderRepository.save(order);
+
+        if (saved.getUser() != null) {
+            notifyOrderStatus(
+                    saved.getUser().getId(),
+                    saved,
+                    "Stripe Payment Confirmed: " + saved.getOrderCode(),
+                    "Your Stripe payment for order " + saved.getOrderCode() + " succeeded."
+            );
+        }
+        return saved;
     }
 
     @Transactional
@@ -506,6 +580,15 @@ public class OrderService {
                         order.getId(),
                         order.getOrderCode(),
                         "Refund for cancelled order " + order.getOrderCode()
+                );
+            } else if (PaymentMethod.STRIPE.name().equalsIgnoreCase(order.getPaymentMethod())
+                    && order.getStripePaymentIntentId() != null
+                    && !order.getStripePaymentIntentId().isBlank()
+                    && stripeRefundExecutor != null) {
+                stripeRefundExecutor.refundPaymentIntent(
+                        order.getStripePaymentIntentId(),
+                        "refund-order-" + order.getId(),
+                        reason
                 );
             }
             order.setPaymentStatus(PaymentStatus.REFUNDED.name());

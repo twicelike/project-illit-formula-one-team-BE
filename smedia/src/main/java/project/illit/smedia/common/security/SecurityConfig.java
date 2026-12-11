@@ -65,7 +65,8 @@ public class SecurityConfig {
                                 "/api/v1/auth/register",
                                 "/api/v1/auth/login",
                                 "/api/v1/auth/refresh",
-                                "/api/v1/livestreams/*/hearts"
+                                "/api/v1/livestreams/*/hearts",
+                                "/api/v1/payments/stripe/webhook"
                         ).permitAll()
                         .requestMatchers(HttpMethod.GET,
                                 "/api/v1/users/me",
@@ -114,7 +115,8 @@ public class SecurityConfig {
                                 "/api/v1/shop/products",
                                 "/api/v1/shop/products/*",
                                 "/api/v1/shop/products/*/reviews",
-                                "/api/v1/shop/vouchers/public"
+                                "/api/v1/shop/vouchers/public",
+                                "/api/v1/payments/config"
                         ).permitAll()
                         .requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
                         .anyRequest().authenticated()

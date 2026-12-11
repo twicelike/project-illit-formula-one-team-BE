@@ -93,6 +93,12 @@ public class ShopOrder {
     @Column(name = "tracking_number", length = 100)
     private String trackingNumber;
 
+    @Column(name = "stripe_checkout_session_id", length = 120)
+    private String stripeCheckoutSessionId;
+
+    @Column(name = "stripe_payment_intent_id", length = 120)
+    private String stripePaymentIntentId;
+
     @Column(columnDefinition = "TEXT")
     private String note;
 

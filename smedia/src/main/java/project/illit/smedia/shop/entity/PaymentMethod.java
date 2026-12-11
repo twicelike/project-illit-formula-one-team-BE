@@ -6,6 +6,7 @@ import java.util.Locale;
 
 public enum PaymentMethod {
     WALLET_JELLY,
+    STRIPE,
     SANDBOX_CARD,
     COD;
 

@@ -19,6 +19,13 @@ public interface WalletService {
 
     TopupResponse topup(Integer userId, TopupRequest request, String headerIdempotencyKey);
 
+    TopupResponse creditFromStripeTopup(
+            Integer userId,
+            String packId,
+            String sessionId,
+            String paymentIntentId
+    );
+
     PageResponse<TransactionResponse> getMyTransactions(Integer userId, String type, Pageable pageable);
 
     WalletTransaction debitForOrder(Integer userId, int jellyAmount, Long orderId, String orderCode, String description);

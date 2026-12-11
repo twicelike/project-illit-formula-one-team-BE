@@ -34,3 +34,10 @@ app:
     default-shipping-fee-cents: ${SHOP_DEFAULT_SHIPPING_FEE_CENTS:500}
     order-expiration-minutes: ${SHOP_ORDER_EXPIRATION_MINUTES:15}
     auto-complete-days: ${SHOP_AUTO_COMPLETE_DAYS:7}
+  payment:
+    stripe:
+      secret-key: ${STRIPE_SECRET_KEY:}
+      webhook-secret: ${STRIPE_WEBHOOK_SECRET:}
+      api-base-url: ${STRIPE_API_BASE_URL:https://api.stripe.com/v1}
+      frontend-base-url: ${APP_FRONTEND_BASE_URL:http://localhost:3000}
+      webhook-tolerance-seconds: ${STRIPE_WEBHOOK_TOLERANCE_SECONDS:300}
