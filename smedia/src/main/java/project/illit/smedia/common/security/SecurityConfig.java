@@ -72,6 +72,7 @@ public class SecurityConfig {
                                 "/api/v1/auth/password/reset",
                                 "/api/v1/auth/refresh",
                                 "/api/v1/livestreams/*/hearts",
+                                "/api/v1/livestreams/*/leave",
                                 "/api/v1/payments/stripe/webhook"
                         ).permitAll()
                         .requestMatchers(HttpMethod.GET,

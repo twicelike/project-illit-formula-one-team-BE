@@ -100,12 +100,13 @@ public class LivestreamController {
     @GetMapping("/livestreams/{liveId}")
     public ResponseEntity<ApiResponse<LivestreamResponse>> getLivestreamDetail(
             @AuthenticationPrincipal CustomUserDetails usr,
-            @PathVariable Integer liveId
+            @PathVariable Integer liveId,
+            @RequestParam(required = false) String viewerSession
     ) {
         Integer viewerId = usr != null ? usr.getId() : null;
         boolean isAdmin = hasRole(usr, "ROLE_ADMIN");
         return ResponseEntity.ok(ApiResponse.ok(
-                livestreamService.getLivestreamAndRecordView(liveId, viewerId, isAdmin)
+                livestreamService.getLivestreamAndRecordView(liveId, viewerId, isAdmin, viewerSession)
         ));
     }
 
@@ -127,6 +128,7 @@ public class LivestreamController {
             @PathVariable Integer liveId,
             @AuthenticationPrincipal CustomUserDetails usr,
             @RequestParam(required = false) String ticket,
+            @RequestParam(required = false) String viewerSession,
             HttpServletRequest request
     ) {
         Integer viewerId = usr != null ? usr.getId() : null;
@@ -138,8 +140,21 @@ public class LivestreamController {
                 isAdmin = verifiedTicket.get().isAdmin();
             }
         }
-        livestreamService.requireAccessibleLivestream(liveId, viewerId, isAdmin);
-        return realtimeHub.subscribeWithIp(liveId, request.getRemoteAddr());
+        return livestreamService.subscribeToLiveEvents(liveId, viewerId, isAdmin, viewerSession, request.getRemoteAddr());
+    }
+
+    @RateLimit(limit = 60, windowSeconds = 60, name = "livestream-leave")
+    @PostMapping("/livestreams/{liveId}/leave")
+    public ResponseEntity<ApiResponse<Void>> leaveLivestream(
+            @PathVariable Integer liveId,
+            @RequestParam(required = false) String clientId,
+            @RequestBody(required = false) Map<String, String> body
+    ) {
+        String resolvedClientId = (clientId != null && !clientId.isBlank())
+                ? clientId
+                : (body != null ? body.get("clientId") : null);
+        realtimeHub.leave(liveId, resolvedClientId);
+        return ResponseEntity.ok(ApiResponse.ok("Left livestream"));
     }
 
     @RateLimit(limit = 60, windowSeconds = 60, name = "livestream-hearts")

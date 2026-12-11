@@ -571,6 +571,7 @@ public class CommunityBootstrapSeeder implements ApplicationRunner {
                 .scheduledAt(now.plusHours(5))
                 .durationSeconds(0)
                 .peakViewers(3420)
+                .totalViews(3420)
                 .totalHearts(18200)
                 .build());
 
@@ -590,6 +591,7 @@ public class CommunityBootstrapSeeder implements ApplicationRunner {
                 .endedAt(now.minusDays(2).minusMinutes(6))
                 .durationSeconds(1458)
                 .peakViewers(182400)
+                .totalViews(182400)
                 .totalHearts(1240000)
                 .build());
 
@@ -609,6 +611,7 @@ public class CommunityBootstrapSeeder implements ApplicationRunner {
                 .endedAt(now.minusDays(5).minusMinutes(6))
                 .durationSeconds(2325)
                 .peakViewers(145900)
+                .totalViews(145900)
                 .totalHearts(940800)
                 .build());
     }

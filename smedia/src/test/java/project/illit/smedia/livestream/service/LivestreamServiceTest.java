@@ -418,4 +418,34 @@ class LivestreamServiceTest {
                 203, 2, false, new WebRtcSignalRequest("EVIL_SIGNAL", "peer-host", null, null)
         )).isInstanceOf(BadRequestException.class);
     }
+
+    @Test
+    void livestreamResponse_keepsActiveViewersAccurateAndPreservesTotalViewsAndPeakWhenEnded() {
+        Livestream live = Livestream.builder()
+                .id(301)
+                .artist(yunahProfile)
+                .fandom(illitFandom)
+                .title("Live Accuracy Check")
+                .status("LIVE")
+                .peakViewers(10)
+                .totalViews(25)
+                .totalHearts(50)
+                .build();
+
+        LivestreamResponse liveWith2Watching = LivestreamResponse.of(live, 2, 5L, null);
+        assertThat(liveWith2Watching.activeViewers()).isEqualTo(2);
+        assertThat(liveWith2Watching.peakViewers()).isEqualTo(10);
+        assertThat(liveWith2Watching.totalViews()).isEqualTo(25);
+
+        LivestreamResponse liveWith0Watching = LivestreamResponse.of(live, 0, 5L, null);
+        assertThat(liveWith0Watching.activeViewers()).isZero();
+        assertThat(liveWith0Watching.peakViewers()).isEqualTo(10);
+        assertThat(liveWith0Watching.totalViews()).isEqualTo(25);
+
+        live.setStatus("ENDED");
+        LivestreamResponse ended = LivestreamResponse.of(live, 3, 5L, null);
+        assertThat(ended.activeViewers()).isZero();
+        assertThat(ended.peakViewers()).isEqualTo(10);
+        assertThat(ended.totalViews()).isEqualTo(25);
+    }
 }

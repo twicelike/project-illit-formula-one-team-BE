@@ -81,11 +81,17 @@ public interface LivestreamRepository extends JpaRepository<Livestream, Integer>
     @Modifying
     @Query("""
             UPDATE Livestream l
-            SET l.peakViewers = CASE
-                WHEN COALESCE(l.peakViewers, 0) < :candidateViewers THEN :candidateViewers
-                ELSE COALESCE(l.peakViewers, 0) + 1
-            END
+            SET l.peakViewers = :activeViewers
+            WHERE l.id = :liveId
+              AND COALESCE(l.peakViewers, 0) < :activeViewers
+            """)
+    int updatePeakViewersIfHigher(@Param("liveId") Integer liveId, @Param("activeViewers") int activeViewers);
+
+    @Modifying
+    @Query("""
+            UPDATE Livestream l
+            SET l.totalViews = COALESCE(l.totalViews, 0) + 1
             WHERE l.id = :liveId
             """)
-    int bumpViewers(@Param("liveId") Integer liveId, @Param("candidateViewers") int candidateViewers);
+    int incrementTotalViews(@Param("liveId") Integer liveId);
 }

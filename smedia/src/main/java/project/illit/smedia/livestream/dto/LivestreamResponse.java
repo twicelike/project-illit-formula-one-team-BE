@@ -31,6 +31,7 @@ public record LivestreamResponse(
         long serverElapsedSeconds,
         int activeViewers,
         int peakViewers,
+        int totalViews,
         int totalHearts,
         long totalMessages,
         LivestreamMessageResponse pinnedMessage,
@@ -71,10 +72,11 @@ public record LivestreamResponse(
             default -> formatClock(durSec > 0 ? durSec : 1458);
         };
 
-        int peak = live.getPeakViewers() != null ? live.getPeakViewers() : 0;
-        int effectiveActive = "LIVE".equalsIgnoreCase(live.getStatus())
-                ? Math.max(activeViewers, Math.max(1, peak))
-                : activeViewers;
+        int effectiveActive = ("LIVE".equalsIgnoreCase(live.getStatus()) || "SCHEDULED".equalsIgnoreCase(live.getStatus()))
+                ? Math.max(0, activeViewers)
+                : 0;
+        int peak = Math.max(live.getPeakViewers() != null ? live.getPeakViewers() : 0, effectiveActive);
+        int totalViews = Math.max(live.getTotalViews() != null ? live.getTotalViews() : 0, peak);
 
         String fallbackCover = live.getCoverImageUrl();
         if ((fallbackCover == null || fallbackCover.isBlank()) && artist != null && artist.getAvatar() != null) {
@@ -114,7 +116,8 @@ public record LivestreamResponse(
                 durLabel,
                 elapsed,
                 effectiveActive,
-                Math.max(peak, effectiveActive),
+                peak,
+                totalViews,
                 live.getTotalHearts() != null ? live.getTotalHearts() : 0,
                 totalMessages,
                 pinnedMessage,

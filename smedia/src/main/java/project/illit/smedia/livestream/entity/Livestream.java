@@ -94,6 +94,10 @@ public class Livestream {
     private Integer peakViewers = 0;
 
     @Builder.Default
+    @Column(name = "total_views", nullable = false)
+    private Integer totalViews = 0;
+
+    @Builder.Default
     @Column(name = "total_hearts")
     private Integer totalHearts = 0;
 
@@ -128,6 +132,9 @@ public class Livestream {
         }
         if (this.peakViewers == null) {
             this.peakViewers = 0;
+        }
+        if (this.totalViews == null) {
+            this.totalViews = 0;
         }
         if (this.totalHearts == null) {
             this.totalHearts = 0;

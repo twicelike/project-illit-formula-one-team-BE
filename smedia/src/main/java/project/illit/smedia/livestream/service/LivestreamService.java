@@ -9,6 +9,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import project.illit.smedia.audit.entity.AuditAction;
 import project.illit.smedia.audit.service.AuditLogService;
 import project.illit.smedia.common.dto.PageResponse;
@@ -86,6 +87,7 @@ public class LivestreamService {
                 "ALTER TABLE public.livestream ADD COLUMN IF NOT EXISTS description TEXT",
                 "ALTER TABLE public.livestream ADD COLUMN IF NOT EXISTS cover_image_url VARCHAR(500)",
                 "ALTER TABLE public.livestream ADD COLUMN IF NOT EXISTS duration_seconds INTEGER DEFAULT 0",
+                "ALTER TABLE public.livestream ADD COLUMN IF NOT EXISTS total_views INTEGER NOT NULL DEFAULT 0",
                 "ALTER TABLE public.livestream ADD COLUMN IF NOT EXISTS visibility VARCHAR(20) DEFAULT 'PUBLIC'",
                 "ALTER TABLE public.livestream ADD COLUMN IF NOT EXISTS chat_enabled BOOLEAN DEFAULT TRUE",
                 "ALTER TABLE public.livestream ADD COLUMN IF NOT EXISTS is_featured BOOLEAN DEFAULT FALSE",
@@ -99,7 +101,17 @@ public class LivestreamService {
                 "CREATE INDEX IF NOT EXISTS idx_livestream_fandom_status_created ON public.livestream (fandom_id, status, created_at DESC)",
                 "CREATE INDEX IF NOT EXISTS idx_livestream_artist_created ON public.livestream (artist_id, created_at DESC)",
                 "CREATE INDEX IF NOT EXISTS idx_livestream_fandom_vis_status ON public.livestream (fandom_id, visibility, status, created_at DESC)",
-                "CREATE INDEX IF NOT EXISTS idx_livestream_artist_vis_created ON public.livestream (artist_id, visibility, created_at DESC)"
+                "CREATE INDEX IF NOT EXISTS idx_livestream_artist_vis_created ON public.livestream (artist_id, visibility, created_at DESC)",
+                """
+                CREATE TABLE IF NOT EXISTS public.livestream_viewer (
+                    livestream_id INTEGER NOT NULL REFERENCES public.livestream(id) ON DELETE CASCADE,
+                    viewer_key VARCHAR(120) NOT NULL,
+                    first_joined_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    last_seen_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (livestream_id, viewer_key)
+                )
+                """,
+                "CREATE INDEX IF NOT EXISTS idx_livestream_viewer_live_id ON public.livestream_viewer (livestream_id)"
         };
         for (String sql : statements) {
             try {
@@ -222,18 +234,126 @@ public class LivestreamService {
 
     @Transactional
     public LivestreamResponse getLivestreamAndRecordView(Integer liveId) {
-        return getLivestreamAndRecordView(liveId, null, false);
+        return getLivestreamAndRecordView(liveId, null, false, null);
     }
 
     @Transactional
     public LivestreamResponse getLivestreamAndRecordView(Integer liveId, Integer viewerUserId, boolean isAdmin) {
+        return getLivestreamAndRecordView(liveId, viewerUserId, isAdmin, null);
+    }
+
+    @Transactional
+    public LivestreamResponse getLivestreamAndRecordView(
+            Integer liveId,
+            Integer viewerUserId,
+            boolean isAdmin,
+            String viewerSessionId
+    ) {
         Livestream live = requireAccessibleLivestream(liveId, viewerUserId, isAdmin);
-        int active = Math.max(1, realtimeHub.getActiveViewers(liveId));
-        int currentPeak = live.getPeakViewers() != null ? live.getPeakViewers() : 0;
-        int nextViewers = Math.max(currentPeak + 1, active);
-        livestreamRepo.bumpViewers(liveId, nextViewers);
-        live.setPeakViewers(nextViewers);
-        return toDetailResponse(live);
+        String viewerKey = resolveOptionalViewerKey(viewerUserId, viewerSessionId);
+        int active = realtimeHub.getActiveViewers(liveId);
+        if (viewerKey != null) {
+            boolean firstJoin = recordUniqueParticipantSafe(liveId, viewerKey);
+            if (firstJoin) {
+                int currentTotal = live.getTotalViews() != null ? live.getTotalViews() : 0;
+                live.setTotalViews(currentTotal + 1);
+            }
+        }
+        return toDetailResponse(live, active);
+    }
+
+    public SseEmitter subscribeToLiveEvents(
+            Integer liveId,
+            Integer viewerUserId,
+            boolean isAdmin,
+            String viewerSessionId,
+            String remoteIp
+    ) {
+        requireAccessibleLivestream(liveId, viewerUserId, isAdmin);
+        String viewerKey = resolveOptionalViewerKey(viewerUserId, viewerSessionId);
+        return realtimeHub.subscribe(
+                liveId,
+                remoteIp,
+                viewerKey,
+                activeCount -> {
+                    if (viewerKey != null) {
+                        recordUniqueParticipantSafe(liveId, viewerKey);
+                    }
+                    updatePeakIfHigherSafe(liveId, activeCount);
+                    return buildViewerSnapshotSafe(liveId, activeCount);
+                },
+                remainingCount -> buildViewerSnapshotSafe(liveId, remainingCount)
+        );
+    }
+
+    private String resolveOptionalViewerKey(Integer viewerUserId, String viewerSessionId) {
+        if (viewerUserId != null) {
+            return "user:" + viewerUserId;
+        }
+        if (viewerSessionId != null) {
+            String trimmed = viewerSessionId.trim();
+            if (!trimmed.isEmpty() && trimmed.length() <= 80 && trimmed.matches("^[A-Za-z0-9._-]+$")) {
+                return "guest:" + trimmed;
+            }
+        }
+        return null;
+    }
+
+    private boolean recordUniqueParticipantSafe(Integer liveId, String viewerKey) {
+        try {
+            int inserted = jdbcTemplate.update(
+                    """
+                    INSERT INTO public.livestream_viewer (livestream_id, viewer_key, first_joined_at, last_seen_at)
+                    VALUES (?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                    ON CONFLICT (livestream_id, viewer_key) DO NOTHING
+                    """,
+                    liveId,
+                    viewerKey
+            );
+            if (inserted > 0) {
+                jdbcTemplate.update(
+                        "UPDATE public.livestream SET total_views = COALESCE(total_views, 0) + 1 WHERE id = ?",
+                        liveId
+                );
+                return true;
+            }
+            jdbcTemplate.update(
+                    "UPDATE public.livestream_viewer SET last_seen_at = CURRENT_TIMESTAMP WHERE livestream_id = ? AND viewer_key = ?",
+                    liveId,
+                    viewerKey
+            );
+        } catch (Exception ignored) {
+        }
+        return false;
+    }
+
+    private void updatePeakIfHigherSafe(Integer liveId, int activeCount) {
+        if (activeCount <= 0) {
+            return;
+        }
+        try {
+            jdbcTemplate.update(
+                    "UPDATE public.livestream SET peak_viewers = ? WHERE id = ? AND COALESCE(peak_viewers, 0) < ?",
+                    activeCount,
+                    liveId,
+                    activeCount
+            );
+        } catch (Exception ignored) {
+        }
+    }
+
+    private LivestreamRealtimeHub.ViewerSnapshot buildViewerSnapshotSafe(Integer liveId, int activeCount) {
+        try {
+            return livestreamRepo.findById(liveId)
+                    .map(l -> {
+                        int peak = Math.max(l.getPeakViewers() != null ? l.getPeakViewers() : 0, activeCount);
+                        int total = Math.max(l.getTotalViews() != null ? l.getTotalViews() : 0, peak);
+                        return new LivestreamRealtimeHub.ViewerSnapshot(activeCount, peak, total);
+                    })
+                    .orElseGet(() -> new LivestreamRealtimeHub.ViewerSnapshot(activeCount, activeCount, activeCount));
+        } catch (Exception ex) {
+            return new LivestreamRealtimeHub.ViewerSnapshot(activeCount, activeCount, activeCount);
+        }
     }
 
     @Transactional
@@ -250,15 +370,17 @@ public class LivestreamService {
         int updatedTotal = (live.getTotalHearts() != null ? live.getTotalHearts() : 0) + delta;
         live.setTotalHearts(updatedTotal);
 
-        int active = Math.max(1, realtimeHub.getActiveViewers(liveId));
+        int active = realtimeHub.getActiveViewers(liveId);
         int peak = Math.max(live.getPeakViewers() != null ? live.getPeakViewers() : 0, active);
+        int totalViews = Math.max(live.getTotalViews() != null ? live.getTotalViews() : 0, peak);
 
         LivestreamHeartResponse response = new LivestreamHeartResponse(
                 liveId,
                 delta,
                 updatedTotal,
                 active,
-                peak
+                peak,
+                totalViews
         );
 
         realtimeHub.broadcast(liveId, "HEART_BURST", response);
@@ -461,7 +583,8 @@ public class LivestreamService {
                 .status(status.name())
                 .scheduledAt(scheduledAt)
                 .startedAt(startedAt)
-                .peakViewers(status == LivestreamStatus.LIVE ? 1 : 0)
+                .peakViewers(0)
+                .totalViews(0)
                 .totalHearts(0)
                 .durationSeconds(0)
                 .build());
@@ -513,9 +636,6 @@ public class LivestreamService {
                 live.setStartedAt(now);
             }
             live.setEndedAt(null);
-            if (live.getPeakViewers() == null || live.getPeakViewers() < 1) {
-                live.setPeakViewers(1);
-            }
         } else if (nextStatus == LivestreamStatus.ENDED) {
             live.setEndedAt(now);
             if (req.durationSeconds() != null && req.durationSeconds() > 0) {
@@ -547,6 +667,9 @@ public class LivestreamService {
         }
         LivestreamResponse dto = toDetailResponse(updated);
         realtimeHub.broadcast(liveId, "STATUS_CHANGED", dto);
+        if (nextStatus == LivestreamStatus.ENDED) {
+            realtimeHub.closeRoom(liveId);
+        }
         return dto;
     }
 
@@ -685,7 +808,9 @@ public class LivestreamService {
             if ("HIDDEN".equalsIgnoreCase(item.getVisibility())) {
                 hiddenCount++;
             }
-            totalViews += item.getPeakViewers() != null ? item.getPeakViewers() : 0;
+            int itemPeak = item.getPeakViewers() != null ? item.getPeakViewers() : 0;
+            int itemTotal = item.getTotalViews() != null ? item.getTotalViews() : 0;
+            totalViews += Math.max(itemTotal, itemPeak);
             totalHearts += item.getTotalHearts() != null ? item.getTotalHearts() : 0;
         }
 
@@ -896,8 +1021,11 @@ public class LivestreamService {
     }
 
     private LivestreamResponse toDetailResponse(Livestream live) {
+        return toDetailResponse(live, realtimeHub.getActiveViewers(live.getId()));
+    }
+
+    private LivestreamResponse toDetailResponse(Livestream live, int active) {
         Integer liveId = live.getId();
-        int active = realtimeHub.getActiveViewers(liveId);
         long msgCount = messageRepo.countByLivestream_Id(liveId);
         LivestreamMessageResponse pinned = messageRepo
                 .findFirstByLivestream_IdAndIsPinnedTrueOrderByCreatedAtDescIdDesc(liveId)

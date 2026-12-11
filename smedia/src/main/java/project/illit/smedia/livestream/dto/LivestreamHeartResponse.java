@@ -5,6 +5,7 @@ public record LivestreamHeartResponse(
         int addedHearts,
         int totalHearts,
         int activeViewers,
-        int peakViewers
+        int peakViewers,
+        int totalViews
 ) {
 }
