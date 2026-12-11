@@ -2,6 +2,7 @@ package project.illit.smedia.notification.service;
 
 import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -54,6 +55,12 @@ public class NotificationService {
     private final FandomMemberRepository fandomMemberRepository;
     private final ArtistProfileRepository artistProfileRepository;
     private final NotificationRealtimeHub realtimeHub;
+    private NotificationSettingsService notificationSettingsService;
+
+    @Autowired(required = false)
+    public void setNotificationSettingsService(NotificationSettingsService notificationSettingsService) {
+        this.notificationSettingsService = notificationSettingsService;
+    }
 
     @Transactional
     public void notifyUser(
@@ -70,6 +77,9 @@ public class NotificationService {
             return;
         }
         if (actorId != null && recipientId.equals(actorId)) {
+            return;
+        }
+        if (notificationSettingsService != null && !notificationSettingsService.isTypeEnabled(recipientId, type)) {
             return;
         }
 
@@ -143,6 +153,9 @@ public class NotificationService {
         if (recipients.isEmpty()) {
             return;
         }
+        Set<Integer> allowedRecipientIds = notificationSettingsService != null
+                ? notificationSettingsService.filterEnabledRecipients(memberIds, type)
+                : null;
 
         User actor = actorId != null ? userRepository.findById(actorId).orElse(null) : null;
         OfficialFandom fandom = fandomRepository.findById(fandomId).orElse(null);
@@ -155,6 +168,9 @@ public class NotificationService {
                 continue;
             }
             if (!Boolean.TRUE.equals(recipient.getIsActive())) {
+                continue;
+            }
+            if (allowedRecipientIds != null && !allowedRecipientIds.contains(recipient.getId())) {
                 continue;
             }
             batch.add(Notification.builder()

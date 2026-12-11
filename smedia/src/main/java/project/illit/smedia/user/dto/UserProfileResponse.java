@@ -21,7 +21,9 @@ public record UserProfileResponse(
         Boolean isActive,
         LocalDateTime createdAt,
         MemberProfileResponse memberProfile,
-        ArtistProfileResponse artistProfile
+        ArtistProfileResponse artistProfile,
+        Boolean emailVerified,
+        Boolean twoFactorEnabled
 ) {
     public static UserProfileResponse from(
             User user,
@@ -42,7 +44,9 @@ public record UserProfileResponse(
                 includePrivateFields ? user.getIsActive() : null,
                 user.getCreatedAt(),
                 MemberProfileResponse.from(memberProfile),
-                ArtistProfileResponse.from(artistProfile)
+                ArtistProfileResponse.from(artistProfile),
+                includePrivateFields ? Boolean.TRUE.equals(user.getEmailVerified()) : null,
+                includePrivateFields ? Boolean.TRUE.equals(user.getTwoFactorEnabled()) : null
         );
     }
 }

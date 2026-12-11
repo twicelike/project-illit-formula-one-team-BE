@@ -19,6 +19,8 @@ public class AuthUserSummary {
     private String avatar;
     private String role;
     private boolean verified;
+    private boolean emailVerified;
+    private boolean twoFactorEnabled;
 
     public static AuthUserSummary from(User user) {
         String roleName = user.getRole() != null ? user.getRole().getName().toUpperCase() : RoleName.FAN.name();
@@ -29,6 +31,8 @@ public class AuthUserSummary {
                 .avatar(user.getAvatar())
                 .role(roleName)
                 .verified(RoleName.ARTIST.name().equals(roleName))
+                .emailVerified(Boolean.TRUE.equals(user.getEmailVerified()))
+                .twoFactorEnabled(Boolean.TRUE.equals(user.getTwoFactorEnabled()))
                 .build();
     }
 }

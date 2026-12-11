@@ -5,6 +5,21 @@ spring:
     active: dev
   jpa:
     open-in-view: false
+  mail:
+    host: ${MAIL_HOST:smtp.gmail.com}
+    port: ${MAIL_PORT:587}
+    username: ${MAIL_USERNAME:}
+    password: ${MAIL_PASSWORD:}
+    properties:
+      mail:
+        smtp:
+          auth: true
+          starttls:
+            enable: true
+            required: true
+          connectiontimeout: 10000
+          timeout: 10000
+          writetimeout: 10000
   servlet:
     multipart:
       max-file-size: 50MB
@@ -41,3 +56,9 @@ app:
       api-base-url: ${STRIPE_API_BASE_URL:https://api.stripe.com/v1}
       frontend-base-url: ${APP_FRONTEND_BASE_URL:http://localhost:3000}
       webhook-tolerance-seconds: ${STRIPE_WEBHOOK_TOLERANCE_SECONDS:300}
+  otp:
+    expiration-seconds: ${OTP_EXPIRATION_SECONDS:300}
+    resend-cooldown-seconds: ${OTP_RESEND_COOLDOWN_SECONDS:60}
+    max-attempts: ${OTP_MAX_ATTEMPTS:5}
+    from-name: ${OTP_FROM_NAME:IllitOne}
+    log-fallback-when-unconfigured: ${OTP_LOG_FALLBACK:true}

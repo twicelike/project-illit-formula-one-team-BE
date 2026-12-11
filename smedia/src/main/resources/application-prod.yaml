@@ -11,3 +11,5 @@ app:
   seed-initial-data: false
   cookie:
     secure: true
+  otp:
+    log-fallback-when-unconfigured: false

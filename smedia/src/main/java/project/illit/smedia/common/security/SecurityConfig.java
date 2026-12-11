@@ -26,13 +26,14 @@ import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
+import project.illit.smedia.auth.config.OtpProperties;
 import java.util.Arrays;
 import java.util.List;
 
 @Configuration
 @EnableWebSecurity
 @EnableMethodSecurity
-@EnableConfigurationProperties(JwtProperties.class)
+@EnableConfigurationProperties({JwtProperties.class, OtpProperties.class})
 @RequiredArgsConstructor
 public class SecurityConfig {
 
@@ -62,8 +63,13 @@ public class SecurityConfig {
                 )
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.POST,
+                                "/api/v1/auth/register/otp",
                                 "/api/v1/auth/register",
                                 "/api/v1/auth/login",
+                                "/api/v1/auth/login/verify-otp",
+                                "/api/v1/auth/login/resend-otp",
+                                "/api/v1/auth/password/forgot",
+                                "/api/v1/auth/password/reset",
                                 "/api/v1/auth/refresh",
                                 "/api/v1/livestreams/*/hearts",
                                 "/api/v1/payments/stripe/webhook"

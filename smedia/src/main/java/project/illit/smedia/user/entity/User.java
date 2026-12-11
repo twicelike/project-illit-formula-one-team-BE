@@ -60,6 +60,14 @@ public class User {
     private Boolean isActive = true;
 
     @Builder.Default
+    @Column(name = "email_verified", nullable = false)
+    private Boolean emailVerified = true;
+
+    @Builder.Default
+    @Column(name = "two_factor_enabled", nullable = false)
+    private Boolean twoFactorEnabled = false;
+
+    @Builder.Default
     @Column(name = "token_version")
     private Integer tokenVersion = 0;
 
@@ -79,6 +87,12 @@ public class User {
         }
         if (this.isActive == null) {
             this.isActive = true;
+        }
+        if (this.emailVerified == null) {
+            this.emailVerified = true;
+        }
+        if (this.twoFactorEnabled == null) {
+            this.twoFactorEnabled = false;
         }
         if (this.tokenVersion == null) {
             this.tokenVersion = 0;

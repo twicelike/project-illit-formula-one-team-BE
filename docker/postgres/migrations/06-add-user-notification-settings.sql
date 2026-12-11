@@ -1,0 +1,9 @@
+CREATE TABLE IF NOT EXISTS user_notification_setting (
+    user_id INTEGER PRIMARY KEY REFERENCES "user"(id) ON DELETE CASCADE,
+    notify_social BOOLEAN NOT NULL DEFAULT TRUE,
+    notify_artist_updates BOOLEAN NOT NULL DEFAULT TRUE,
+    notify_dm BOOLEAN NOT NULL DEFAULT TRUE,
+    notify_shop_orders BOOLEAN NOT NULL DEFAULT TRUE,
+    notify_events BOOLEAN NOT NULL DEFAULT TRUE,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
